@@ -18,6 +18,7 @@ public class YoutubeJsInterface extends FermataJsInterface {
 	public static final int JS_FULL_SCREEN = JS_LAST + 6;
 	public static final int JS_VIDEO_PROGRESS = JS_LAST + 7;
 	public static final int JS_VOICE = JS_LAST + 8;
+	public static final int JS_LOG = JS_LAST + 9;
 	private final YoutubeMediaEngine engine;
 	private Promise<String> result;
 
@@ -55,6 +56,9 @@ public class YoutubeJsInterface extends FermataJsInterface {
 				break;
 			case JS_VIDEO_PROGRESS:
 				saveProgress(data);
+				break;
+			case JS_LOG:
+				getYoutubeWebView().toggleLog();
 				break;
 			case JS_VOICE:
 				Log.d("Voice requested");
