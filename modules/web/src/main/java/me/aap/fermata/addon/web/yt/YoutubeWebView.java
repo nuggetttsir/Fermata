@@ -9,6 +9,7 @@ import static me.aap.fermata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_PAUSED;
 import static me.aap.fermata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_PLAYING;
 import static me.aap.fermata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_PROGRESS;
 import static me.aap.fermata.addon.web.yt.YoutubeJsInterface.JS_VIDEO_QUALITIES;
+import static me.aap.fermata.addon.web.yt.YoutubeJsInterface.JS_LOG;
 import static me.aap.fermata.addon.web.yt.YoutubeJsInterface.JS_VOICE;
 
 import android.content.Context;
@@ -190,6 +191,7 @@ public class YoutubeWebView extends FermataWebView {
 	@Override
 	protected void urlChanged(String url) {
 		MediaSessionCallback.ev("page " + (YoutubeUrls.isVideoUrl(url) ? "video" : "other"));
+		MainActivityDelegate.get(getContext()).getMediaSessionCallback().reassertFocus();
 		if (YoutubeUrls.isVideoUrl(url)) {
 			// Another video opened before the reopened one started
 			if ((reopening != null) &&
@@ -601,9 +603,31 @@ public class YoutubeWebView extends FermataWebView {
 			  btn.style.cssText = 'position:fixed;right:16px;bottom:110px;width:64px;height:64px;' +
 			    'border-radius:32px;border:0;background:#cc0000;color:#fff;font-size:28px;' +
 			    'z-index:2147483647;opacity:0.9;padding:0;';
+			  var lp = null;
+			  var longDone = false;
+			  var cancelLp = function() {
+			    if (lp) {
+			      clearTimeout(lp);
+			      lp = null;
+			    }
+			  };
+			  btn.addEventListener('pointerdown', function() {
+			    longDone = false;
+			    lp = setTimeout(function() {
+			      lp = null;
+			      longDone = true;
+			      __LOG_CALL__;
+			    }, 800);
+			  }, true);
+			  btn.addEventListener('pointerup', cancelLp, true);
+			  btn.addEventListener('pointercancel', cancelLp, true);
 			  btn.addEventListener('click', function(e) {
 			    e.preventDefault();
 			    e.stopPropagation();
+			    if (longDone) {
+			      longDone = false;
+			      return;
+			    }
 			    __EVENT_CALL__;
 			  }, true);
 			
@@ -710,12 +734,28 @@ public class YoutubeWebView extends FermataWebView {
 			""";
 
 	private void injectVoiceButton() {
-		evaluateJavascript(
-				VOICE_BUTTON_JS.replace("__EVENT_CALL__", JS_EVENT + "(" + JS_VOICE + ", null)"), null);
+		evaluateJavascript(VOICE_BUTTON_JS.replace("__EVENT_CALL__", JS_EVENT + "(" + JS_VOICE + ", null)")
+				.replace("__LOG_CALL__", JS_EVENT + "(" + JS_LOG + ", null)"), null);
+	}
+
+	private boolean logShown;
+
+	/** A long press of the mic button shows or hides the log of the session events. */
+	void toggleLog() {
+		logShown = !logShown;
+		if (logShown) {
+			MediaSessionCallback.eventSink = this::showLog;
+			showLog(MediaSessionCallback.eventLogText());
+		} else {
+			MediaSessionCallback.eventSink = null;
+			post(() -> evaluateJavascript("(function() {var d = document.getElementById('__fermataLog');" +
+					" if (d) d.remove();})();", null));
+		}
 	}
 
 	void listenAndPlay() {
 		post(() -> {
+			MainActivityDelegate.get(getContext()).getMediaSessionCallback().reassertFocus();
 			voiceScript("if (window.__fermataVoice) { window.__fermataVoice.busy(true);" +
 					" window.__fermataVoice.msg('Listening...', 15000); }");
 			MainActivityDelegate.get(getContext()).startSpeechRecognizer(null, false).main()
