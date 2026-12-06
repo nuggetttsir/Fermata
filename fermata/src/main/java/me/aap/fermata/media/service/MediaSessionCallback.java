@@ -816,6 +816,11 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	 * when the web view lets go of it. So, while the YouTube screen is shown in the car and nothing is
 	 * playing, hold the audio focus (the others may only lower their volume).
 	 */
+	/** Asks for the audio focus again if it was lost, e.g. when the user uses the YouTube screen. */
+	public void reassertFocus() {
+		updateFocusHold();
+	}
+
 	private void updateFocusHold() {
 		int st = currentState.getState();
 		holdFocus(keepSessionActive && (st != STATE_PLAYING));
@@ -831,7 +836,11 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 				holdFocusReq = new AudioFocusRequestCompat.Builder(
 						AudioManagerCompat.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs)
 						.setWillPauseWhenDucked(false)
-						.setOnAudioFocusChangeListener(change -> ev("focus change " + change)).build();
+						.setOnAudioFocusChangeListener(change -> {
+							ev("focus change " + change);
+							// Lost for good (e.g. another app took over): ask again when the user next uses the screen
+							if (change == AudioManager.AUDIOFOCUS_LOSS) focusHeld = false;
+						}).build();
 			}
 			int r = AudioManagerCompat.requestAudioFocus(audioManager, holdFocusReq);
 			focusHeld = (r == AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
