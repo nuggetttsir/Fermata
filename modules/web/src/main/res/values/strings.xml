@@ -5,6 +5,8 @@
     <string name="force_dark_auto">Auto</string>
     <string name="force_dark_enabled">Enabled</string>
     <string name="force_dark_disabled">Disabled</string>
+    <string name="ad_block">Block ads and pop-ups</string>
+    <string name="ad_block_sub">Blocks ad networks, pop-up windows, and redirects that hijack the play button. Turn off if a site (e.g. a login pop-up) stops working.</string>
     <string name="user_agent">User-Agent</string>
     <string name="user_agent_desktop">User-Agent - Desktop version</string>
     <string name="desktop_version">Desktop version</string>
