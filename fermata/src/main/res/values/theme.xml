@@ -20,6 +20,12 @@
         <item name="appStreamProgressStyle">@style/AppTheme.StreamProgressStyle</item>
         <item name="appVideoInfoStyle">@style/AppTheme.VideoInfoStyle</item>
         <item name="cornerRadius">5dp</item>
+        <item name="toolbarStyle">@style/AppTheme.ToolBarStyle</item>
+    </style>
+
+    <!-- Bright green toolbar icons (all themes) -->
+    <style name="AppTheme.ToolBarStyle" parent="Theme.Utils.Base.ToolBarStyle">
+        <item name="tint">#00E676</item>
     </style>
 
     <style name="AppTheme.MediaItemStyle">
