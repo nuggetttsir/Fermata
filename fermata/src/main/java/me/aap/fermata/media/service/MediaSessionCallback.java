@@ -174,6 +174,20 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	private final FermataMediaService service;
 	private final MediaSessionCompat session;
 	private boolean keepSessionActive;
+
+	/**
+	 * A plain web page (the browser tab) that plays audio or video. It isn't a Fermata engine, so
+	 * without this the session would keep reporting "paused" while the page is audible.
+	 */
+	public interface WebAudio {
+		void play();
+
+		void pause();
+	}
+
+	@Nullable
+	private WebAudio webAudio;
+	private boolean webAudioPlaying;
 	private AudioFocusRequestCompat holdFocusReq;
 	private boolean focusHeld;
 
@@ -581,9 +595,51 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		});
 	}
 
+	/** The browser tab started or paused playing audio/video. */
+	public void onWebAudioPlaying(WebAudio w, boolean playing) {
+		if (!playing && (webAudio != w)) return;
+		ev("web audio " + (playing ? "playing" : "paused"));
+		webAudio = w;
+		webAudioPlaying = playing;
+		publishSessionState();
+	}
+
+	/** The browser tab has no more media (navigated away, closed). */
+	public void onWebAudioGone(WebAudio w) {
+		if (webAudio != w) return;
+		ev("web audio gone");
+		webAudio = null;
+		webAudioPlaying = false;
+		publishSessionState();
+	}
+
+	/** Whether the browser tab currently is the audio source of the session. */
+	public boolean isWebAudioActive() {
+		return webAudio != null;
+	}
+
+	private void publishSessionState() {
+		if ((webAudio != null) && !session.isActive()) setSessionActive(true);
+		session.setPlaybackState(sessionState(currentState));
+	}
+
+	// What the system sees: while the browser tab plays, the session is "playing" with it
+	private PlaybackStateCompat sessionState(PlaybackStateCompat state) {
+		if (webAudio == null) return state;
+		return new PlaybackStateCompat.Builder()
+				.setActions(ACTION_PLAY | ACTION_PAUSE | ACTION_PLAY_PAUSE)
+				.setState(webAudioPlaying ? STATE_PLAYING : STATE_PAUSED,
+						PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1.0f).build();
+	}
+
 	@Override
 	public void onPlay() {
 		ev("onPlay");
+		if (webAudio != null) {
+			// The browser tab's video is what the user last played: resume it
+			webAudio.play();
+			return;
+		}
 		// Only a request from another app (e.g. Android Auto's autoplay or a media button) may be handed
 		// off. Fermata's own controls call this directly, outside of a session request.
 		boolean handOff = otherAppKeyAction || isRequestFromOtherApp();
@@ -712,6 +768,10 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	@Override
 	public void onPause() {
 		ev("onPause");
+		if ((webAudio != null) && webAudioPlaying) {
+			webAudio.pause();
+			return;
+		}
 		PlayableItem i;
 		MediaEngine eng = getEngine();
 		if ((eng == null) || ((i = eng.getSource()) == null)) return;
@@ -1557,6 +1617,14 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		int st = state.getState();
 		ev("state " + stateName(st) + ((metadata != null) ? " +item" : " -item"));
 
+		if ((st == STATE_PLAYING) && (webAudio != null)) {
+			// A Fermata engine started playing: it takes over from the browser tab's page
+			WebAudio w = webAudio;
+			webAudio = null;
+			webAudioPlaying = false;
+			w.pause();
+		}
+
 		if (st == STATE_PLAYING) {
 			// Starting to play takes over from the most recent other app, whether or not the session was
 			// active (it is from the start, and a stop or engine switch deactivates it). Moving on to
@@ -1568,7 +1636,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		} else if (!isTransition(st)) {
 			playing = false;
 		}
-		session.setPlaybackState(state);
+		session.setPlaybackState(sessionState(state));
 		updateFocusHold();
 		service.updateNotification(state.getState(), getCurrentItem());
 		fireBroadcastEvent(l -> l.onPlaybackStateChanged(this, state));
@@ -1592,6 +1660,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	}
 
 	public boolean isPlaying() {
+		if (webAudio != null) return webAudioPlaying;
 		return currentState.getState() == PlaybackStateCompat.STATE_PLAYING;
 	}
 
