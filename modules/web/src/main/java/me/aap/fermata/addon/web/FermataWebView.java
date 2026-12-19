@@ -46,7 +46,6 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import me.aap.fermata.BuildConfig;
-import me.aap.fermata.media.service.MediaSessionCallback;
 import me.aap.fermata.ui.activity.FermataActivity;
 import me.aap.fermata.ui.activity.MainActivityDelegate;
 import me.aap.fermata.ui.activity.MainActivityListener;
@@ -74,19 +73,8 @@ public class FermataWebView extends WebView
 	private volatile long lastTrustedTap = -100_000;
 	private ScriptHandler adBlockScript;
 	private ScriptHandler webAudioScript;
-	// Per frame: 1 - playing, 0 - paused
+	// Per frame of the page: 1 - playing, 0 - not playing
 	private final Map<String, Integer> audioFrames = new HashMap<>();
-	private final MediaSessionCallback.WebAudio webAudioCtl = new MediaSessionCallback.WebAudio() {
-		@Override
-		public void play() {
-			sendWebAudioCommand("play");
-		}
-
-		@Override
-		public void pause() {
-			sendWebAudioCommand("pause");
-		}
-	};
 
 	public FermataWebView(Context context) {
 		this(context, null);
@@ -145,7 +133,7 @@ public class FermataWebView extends WebView
 		return getClass() == FermataWebView.class;
 	}
 
-	/** Reports the page's audio/video to the media session, so that it isn't shown as paused. */
+	/** Tells whether the page plays audio/video. Used only to report it to the system. */
 	@Keep
 	static final class WebAudioJs {
 		private final FermataWebView view;
@@ -165,26 +153,19 @@ public class FermataWebView extends WebView
 	private void webAudioState(String frame, int state) {
 		if (state < 0) audioFrames.remove(frame);
 		else audioFrames.put(frame, state);
-
-		boolean none = audioFrames.isEmpty();
-		boolean playing = audioFrames.containsValue(1);
-		getActivity().onSuccess(a -> {
-			MediaSessionCallback cb = a.getMediaSessionCallback();
-			if (none) cb.onWebAudioGone(webAudioCtl);
-			else cb.onWebAudioPlaying(webAudioCtl, playing);
-		});
+		reportWebAudio();
 	}
 
-	private void sendWebAudioCommand(String cmd) {
-		post(() -> evaluateJavascript(WebAudioScript.COMMAND.replace("__CMD__", cmd), null));
+	private void reportWebAudio() {
+		boolean playing = audioFrames.containsValue(1);
+		getActivity().onSuccess(a -> a.getMediaSessionCallback().setWebAudioPlaying(playing));
 	}
 
 	/** A new page is being loaded: whatever the previous one played is gone. */
 	void webAudioPageStarted() {
-		if (!isPlainBrowser()) return;
-		if (audioFrames.isEmpty()) return;
+		if (!isPlainBrowser() || audioFrames.isEmpty()) return;
 		audioFrames.clear();
-		getActivity().onSuccess(a -> a.getMediaSessionCallback().onWebAudioGone(webAudioCtl));
+		reportWebAudio();
 	}
 
 	/** Fallback for WebViews without document-start scripts. */
@@ -197,10 +178,7 @@ public class FermataWebView extends WebView
 	@Override
 	protected void onDetachedFromWindow() {
 		super.onDetachedFromWindow();
-		if (isPlainBrowser() && !audioFrames.isEmpty()) {
-			audioFrames.clear();
-			getActivity().onSuccess(a -> a.getMediaSessionCallback().onWebAudioGone(webAudioCtl));
-		}
+		webAudioPageStarted();
 	}
 
 	public boolean isAdBlockOn() {
