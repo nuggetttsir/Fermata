@@ -126,7 +126,8 @@ public enum Action {
 		@Override
 		public void handle(MediaSessionCallback cb, @Nullable MainActivityDelegate a, long timestamp) {
 			var eng = cb.getEngine();
-			if ((eng != null) && eng.adjustVolume(direction)) return;
+			// The browser tab's audio is on the system's music stream, not in an engine
+			if ((eng != null) && !cb.isWebAudioActive() && eng.adjustVolume(direction)) return;
 			var ctx = (a == null) ? App.get() : a.getContext();
 			var amgr = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
 			if (amgr != null) amgr.adjustStreamVolume(STREAM_MUSIC, direction, FLAG_SHOW_UI);
