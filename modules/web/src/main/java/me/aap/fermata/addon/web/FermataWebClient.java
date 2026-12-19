@@ -4,9 +4,11 @@ import static me.aap.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED
 
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.webkit.WebResourceErrorCompat;
@@ -33,6 +35,7 @@ public class FermataWebClient extends WebViewClientCompat {
 	boolean adBlockSupported;
 	/** Host of the page being displayed. Read from background threads, so volatile. */
 	private volatile String pageHost;
+	private long lastToast;
 
 	@Override
 	public void onPageStarted(WebView view, String url, Bitmap favicon) {
@@ -72,6 +75,13 @@ public class FermataWebClient extends WebViewClientCompat {
 		((FermataWebView) view).urlChanged(url);
 	}
 
+	private void notifyBlocked(WebView view) {
+		long now = SystemClock.uptimeMillis();
+		if (now - lastToast < 2500) return;
+		lastToast = now;
+		Toast.makeText(view.getContext(), "Pop-up blocked", Toast.LENGTH_SHORT).show();
+	}
+
 	private void updatePageHost(String url) {
 		if (url == null) return;
 		String h = Uri.parse(url).getHost();
@@ -98,9 +108,10 @@ public class FermataWebClient extends WebViewClientCompat {
 	public boolean shouldOverrideUrlLoading(@NonNull WebView view,
 																					@NonNull WebResourceRequest request) {
 		if (isAdBlockOn(view) && request.isForMainFrame() &&
-				AdBlocker.blockNavigation(request.getUrl(), pageHost, request.hasGesture(),
-						request.isRedirect())) {
+				AdBlocker.blockNavigation(request.getUrl(), pageHost,
+						((FermataWebView) view).hasRecentTrustedTap(), request.isRedirect())) {
 			Log.d("Ad navigation blocked: ", request.getUrl());
+			notifyBlocked(view);
 			return true; // cancel: stay on the current page
 		}
 

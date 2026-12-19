@@ -15,6 +15,7 @@ import static me.aap.fermata.addon.web.FermataJsInterface.JS_EVENT;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.res.Configuration;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.util.AttributeSet;
 import android.view.InputDevice;
@@ -23,11 +24,13 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.widget.EditText;
 import android.widget.TextView;
 
+import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.webkit.ScriptHandler;
@@ -65,6 +68,7 @@ public class FermataWebView extends WebView
 	private FermataChromeClient chrome;
 	private boolean keyNavigation;
 	private volatile boolean adBlockOn;
+	private volatile long lastTrustedTap = -100_000;
 	private ScriptHandler adBlockScript;
 
 	public FermataWebView(Context context) {
@@ -101,6 +105,7 @@ public class FermataWebView extends WebView
 		s.setJavaScriptCanOpenWindowsAutomatically(true);
 
 		addJavascriptInterface(createJsInterface(), FermataJsInterface.NAME);
+		if (webClient.adBlockSupported) addJavascriptInterface(new AdBlockJs(this), "FermataAdBlock");
 		CookieManager.getInstance().setAcceptThirdPartyCookies(this, true);
 
 		addon.getPreferenceStore().addBroadcastListener(this);
@@ -113,6 +118,28 @@ public class FermataWebView extends WebView
 
 	public boolean isAdBlockOn() {
 		return adBlockOn;
+	}
+
+	/** The user really tapped a link (or submitted a form) within the last few seconds. */
+	boolean hasRecentTrustedTap() {
+		return SystemClock.uptimeMillis() - lastTrustedTap < 3000;
+	}
+
+	/** Called by the injected script, only for real, non-scripted taps on links. */
+	@Keep
+	static final class AdBlockJs {
+		private final FermataWebView view;
+
+		AdBlockJs(FermataWebView view) {
+			this.view = view;
+		}
+
+		@Keep
+		@SuppressWarnings("unused")
+		@JavascriptInterface
+		public void tap(String href) {
+			view.lastTrustedTap = SystemClock.uptimeMillis();
+		}
 	}
 
 	/** Turns the ad blocker on/off according to the preference (web browser only, not YouTube). */

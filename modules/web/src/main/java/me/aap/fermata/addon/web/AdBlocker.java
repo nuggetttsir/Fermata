@@ -96,11 +96,12 @@ public final class AdBlocker {
 	/**
 	 * Decide whether a top-level navigation must be cancelled.
 	 *
-	 * @param pageHost host of the page that currently is displayed
-	 * @param gesture  whether the navigation comes from a real user gesture
-	 * @param redirect whether this is a server redirect
+	 * @param pageHost   host of the page that currently is displayed
+	 * @param trustedTap whether the user has just tapped a real link / submitted a form (reported by
+	 *                   the injected script from a trusted, non-scripted click)
+	 * @param redirect   whether this is a server redirect
 	 */
-	public static boolean blockNavigation(Uri target, @Nullable String pageHost, boolean gesture,
+	public static boolean blockNavigation(Uri target, @Nullable String pageHost, boolean trustedTap,
 																				boolean redirect) {
 		String scheme = target.getScheme();
 		if (scheme == null) return false;
@@ -108,7 +109,7 @@ public final class AdBlocker {
 
 		if (!WEB_SCHEMES.contains(scheme)) {
 			// intent:// and market:// are how ads throw you out into another app / the Play Store
-			return !(gesture && USER_SCHEMES.contains(scheme));
+			return !(trustedTap && USER_SCHEMES.contains(scheme));
 		}
 
 		String host = target.getHost();
@@ -116,8 +117,10 @@ public final class AdBlocker {
 		host = host.toLowerCase(Locale.ROOT);
 		if (isBlockedHost(host)) return true;
 
-		// A script (no tap) sending the whole tab to a different site = pop-up / redirect ad.
-		if (!gesture && !redirect && (pageHost != null) && !pageHost.isEmpty()) {
+		// Sending the tab to a different site is only OK if the user tapped a real link.
+		// A click handler doing location.href = "ad", a fake overlay, a script timer... are all
+		// "gestures" for Android, but none of them is a real link tap.
+		if (!redirect && !trustedTap && (pageHost != null) && !pageHost.isEmpty()) {
 			return !registrableDomain(host).equals(registrableDomain(pageHost));
 		}
 
@@ -159,6 +162,14 @@ public final class AdBlocker {
 			  } catch (e) { window.open = stub; }
 
 			  // 2. Click-hijacking: invisible full-page link/iframe on top of the player.
+			  function alphaOf(c) {
+			    if (c === 'transparent') return 0;
+			    var i = c.indexOf('rgba(');
+			    if (i < 0) return 1;
+			    var p = c.substring(i + 5).split(',');
+			    return p.length >= 4 ? parseFloat(p[3]) : 1;
+			  }
+
 			  function isHijack(el) {
 			    if (!el || el === document.body || el === document.documentElement) return false;
 			    var tag = el.tagName;
@@ -167,8 +178,8 @@ public final class AdBlocker {
 			    if (cs.position !== 'fixed' && cs.position !== 'absolute') return false;
 			    var r = el.getBoundingClientRect();
 			    var big = r.width >= innerWidth * 0.6 && r.height >= innerHeight * 0.5;
-			    var invisible = parseFloat(cs.opacity) < 0.05 || cs.visibility === 'hidden' ||
-			      ((cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent') &&
+			    var invisible = parseFloat(cs.opacity) < 0.1 || cs.visibility === 'hidden' ||
+			      (alphaOf(cs.backgroundColor) < 0.1 &&
 			        !el.textContent.trim() && !el.querySelector('img,video,svg,canvas'));
 			    if (!big || !invisible) return false;
 			    if (tag === 'A') {
@@ -194,6 +205,15 @@ public final class AdBlocker {
 			      }
 			      el = el.parentElement;
 			    }
+			    // A real (non-scripted) tap on a link: tell the app, so it lets this navigation through.
+			    if (ev.isTrusted && window.FermataAdBlock) {
+			      var a = ev.target.closest ? ev.target.closest('a[href]') : null;
+			      if (a) { try { FermataAdBlock.tap(a.href || ''); } catch (e) {} }
+			    }
+			  }, true);
+
+			  document.addEventListener('submit', function (ev) {
+			    if (ev.isTrusted && window.FermataAdBlock) { try { FermataAdBlock.tap('form'); } catch (e) {} }
 			  }, true);
 
 			  // Links that silently open a new tab to another site, only when they are overlays are handled
