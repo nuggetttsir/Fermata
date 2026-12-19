@@ -41,6 +41,8 @@ public class FermataWebClient extends WebViewClientCompat {
 	public void onPageStarted(WebView view, String url, Bitmap favicon) {
 		updatePageHost(url);
 		if (isAdBlockOn(view)) ((FermataWebView) view).injectAdBlockScriptIfNeeded();
+		((FermataWebView) view).webAudioPageStarted();
+		((FermataWebView) view).injectWebAudioScriptIfNeeded();
 		if (loading != null) {
 			loading.accept(true);
 		} else {

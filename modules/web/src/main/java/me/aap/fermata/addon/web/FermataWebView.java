@@ -39,11 +39,14 @@ import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import me.aap.fermata.BuildConfig;
+import me.aap.fermata.media.service.MediaSessionCallback;
 import me.aap.fermata.ui.activity.FermataActivity;
 import me.aap.fermata.ui.activity.MainActivityDelegate;
 import me.aap.fermata.ui.activity.MainActivityListener;
@@ -70,6 +73,20 @@ public class FermataWebView extends WebView
 	private volatile boolean adBlockOn;
 	private volatile long lastTrustedTap = -100_000;
 	private ScriptHandler adBlockScript;
+	private ScriptHandler webAudioScript;
+	// Per frame: 1 - playing, 0 - paused
+	private final Map<String, Integer> audioFrames = new HashMap<>();
+	private final MediaSessionCallback.WebAudio webAudioCtl = new MediaSessionCallback.WebAudio() {
+		@Override
+		public void play() {
+			sendWebAudioCommand("play");
+		}
+
+		@Override
+		public void pause() {
+			sendWebAudioCommand("pause");
+		}
+	};
 
 	public FermataWebView(Context context) {
 		this(context, null);
@@ -106,6 +123,13 @@ public class FermataWebView extends WebView
 
 		addJavascriptInterface(createJsInterface(), FermataJsInterface.NAME);
 		if (webClient.adBlockSupported) addJavascriptInterface(new AdBlockJs(this), "FermataAdBlock");
+		if (isPlainBrowser()) {
+			addJavascriptInterface(new WebAudioJs(this), WebAudioScript.JS_INTERFACE);
+			if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+				webAudioScript = WebViewCompat.addDocumentStartJavaScript(this, WebAudioScript.SCRIPT,
+						Collections.singleton("*"));
+			}
+		}
 		CookieManager.getInstance().setAcceptThirdPartyCookies(this, true);
 
 		addon.getPreferenceStore().addBroadcastListener(this);
@@ -114,6 +138,69 @@ public class FermataWebView extends WebView
 		setDesktopMode(addon, false);
 		setForceDark(addon, false);
 		updateAdBlock(false);
+	}
+
+	/** The web browser tab, as opposed to its subclasses (YouTube has its own media engine). */
+	private boolean isPlainBrowser() {
+		return getClass() == FermataWebView.class;
+	}
+
+	/** Reports the page's audio/video to the media session, so that it isn't shown as paused. */
+	@Keep
+	static final class WebAudioJs {
+		private final FermataWebView view;
+
+		WebAudioJs(FermataWebView view) {
+			this.view = view;
+		}
+
+		@Keep
+		@SuppressWarnings("unused")
+		@JavascriptInterface
+		public void state(String frame, int state) {
+			view.post(() -> view.webAudioState(frame, state));
+		}
+	}
+
+	private void webAudioState(String frame, int state) {
+		if (state < 0) audioFrames.remove(frame);
+		else audioFrames.put(frame, state);
+
+		boolean none = audioFrames.isEmpty();
+		boolean playing = audioFrames.containsValue(1);
+		getActivity().onSuccess(a -> {
+			MediaSessionCallback cb = a.getMediaSessionCallback();
+			if (none) cb.onWebAudioGone(webAudioCtl);
+			else cb.onWebAudioPlaying(webAudioCtl, playing);
+		});
+	}
+
+	private void sendWebAudioCommand(String cmd) {
+		post(() -> evaluateJavascript(WebAudioScript.COMMAND.replace("__CMD__", cmd), null));
+	}
+
+	/** A new page is being loaded: whatever the previous one played is gone. */
+	void webAudioPageStarted() {
+		if (!isPlainBrowser()) return;
+		if (audioFrames.isEmpty()) return;
+		audioFrames.clear();
+		getActivity().onSuccess(a -> a.getMediaSessionCallback().onWebAudioGone(webAudioCtl));
+	}
+
+	/** Fallback for WebViews without document-start scripts. */
+	void injectWebAudioScriptIfNeeded() {
+		if (!isPlainBrowser() || (webAudioScript != null)) return;
+		if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
+		evaluateJavascript(WebAudioScript.SCRIPT, null);
+	}
+
+	@Override
+	protected void onDetachedFromWindow() {
+		super.onDetachedFromWindow();
+		if (isPlainBrowser() && !audioFrames.isEmpty()) {
+			audioFrames.clear();
+			getActivity().onSuccess(a -> a.getMediaSessionCallback().onWebAudioGone(webAudioCtl));
+		}
 	}
 
 	public boolean isAdBlockOn() {
@@ -292,6 +379,7 @@ public class FermataWebView extends WebView
 
 	protected void pageLoaded(String uri) {
 		addFocusHighlight();
+		injectWebAudioScriptIfNeeded();
 		getAddon().setLastUrl(uri);
 		getActivity().onSuccess(a -> {
 			ActivityFragment f = a.getActiveFragment();
