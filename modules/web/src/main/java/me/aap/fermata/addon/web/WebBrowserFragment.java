@@ -72,6 +72,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		FermataWebView webView = view.findViewById(R.id.browserWebView);
 		ViewGroup fullScreenView = view.findViewById(R.id.browserFullScreenView);
 		FermataWebClient webClient = new FermataWebClient();
+		webClient.adBlockSupported = true; // Ad blocker is for the web browser only, not YouTube
 		FermataChromeClient chromeClient = new FermataChromeClient(webView, fullScreenView);
 		webView.init(addon, webClient, chromeClient);
 		webView.loadUrl(addon.getLastUrl());

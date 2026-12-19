@@ -52,6 +52,7 @@ public class WebBrowserAddon implements FermataFragmentAddon, SharedPreferenceSt
 					"AppleWebKit/{WEBKIT_VERSION} (KHTML, like Gecko) " +
 					"Chrome/{CHROME_VERSION} Safari/{WEBKIT_VERSION}");
 	private static final Pref<BooleanSupplier> DESKTOP_VERSION = Pref.b("DESKTOP_VERSION", false);
+	private static final Pref<BooleanSupplier> AD_BLOCK = Pref.b("AD_BLOCK", true);
 	private static final Pref<BooleanSupplier> WEB_OPEN_ON_START = Pref.b("WEB_OPEN_ON_START", false);
 	private static final Pref<Supplier<String[]>> BOOKMARKS = Pref.sa("BOOKMARKS");
 	private final SharedPreferences prefs;
@@ -96,6 +97,13 @@ public class WebBrowserAddon implements FermataFragmentAddon, SharedPreferenceSt
 		});
 
 		if (getClass() == WebBrowserAddon.class) {
+			set.addBooleanPref(o -> {
+				o.store = getPreferenceStore();
+				o.pref = AD_BLOCK;
+				o.title = R.string.ad_block;
+				o.subtitle = R.string.ad_block_sub;
+				o.visibility = visibility;
+			});
 			set.addBooleanPref(o -> {
 				o.store = getPreferenceStore();
 				o.pref = WEB_OPEN_ON_START;
@@ -196,6 +204,14 @@ public class WebBrowserAddon implements FermataFragmentAddon, SharedPreferenceSt
 
 	public boolean isAutoDark() {
 		return getPreferenceStore().getIntPref(getForceDarkPref()) == 2;
+	}
+
+	public Pref<BooleanSupplier> getAdBlockPref() {
+		return AD_BLOCK;
+	}
+
+	public boolean isAdBlock() {
+		return getPreferenceStore().getBooleanPref(AD_BLOCK);
 	}
 
 	public Pref<BooleanSupplier> getDesktopVersionPref() {

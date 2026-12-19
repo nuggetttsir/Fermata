@@ -30,9 +30,12 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebSettingsCompat;
+import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
+import java.util.Collections;
 import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -61,6 +64,8 @@ public class FermataWebView extends WebView
 	private FermataWebClient webClient;
 	private FermataChromeClient chrome;
 	private boolean keyNavigation;
+	private volatile boolean adBlockOn;
+	private ScriptHandler adBlockScript;
 
 	public FermataWebView(Context context) {
 		this(context, null);
@@ -103,6 +108,37 @@ public class FermataWebView extends WebView
 
 		setDesktopMode(addon, false);
 		setForceDark(addon, false);
+		updateAdBlock(false);
+	}
+
+	public boolean isAdBlockOn() {
+		return adBlockOn;
+	}
+
+	/** Turns the ad blocker on/off according to the preference (web browser only, not YouTube). */
+	private void updateAdBlock(boolean reload) {
+		boolean on = (webClient != null) && webClient.adBlockSupported && addon.isAdBlock();
+		if (on == adBlockOn) return;
+		adBlockOn = on;
+
+		if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+			if (on) {
+				adBlockScript = WebViewCompat.addDocumentStartJavaScript(this, AdBlocker.SCRIPT,
+						Collections.singleton("*"));
+			} else if (adBlockScript != null) {
+				adBlockScript.remove();
+				adBlockScript = null;
+			}
+		}
+
+		if (reload) reload();
+	}
+
+	/** Fallback for WebViews without document-start scripts: inject as early as possible. */
+	void injectAdBlockScriptIfNeeded() {
+		if (adBlockScript != null) return;
+		if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return;
+		evaluateJavascript(AdBlocker.SCRIPT, null);
 	}
 
 	@Override
@@ -126,6 +162,8 @@ public class FermataWebView extends WebView
 			setDesktopMode(a, true);
 		} else if (prefs.contains(a.getForceDarkPref())) {
 			setForceDark(addon, true);
+		} else if (prefs.contains(a.getAdBlockPref())) {
+			updateAdBlock(true);
 		}
 	}
 
