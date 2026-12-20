@@ -9,6 +9,7 @@ import android.media.AudioManager;
 import android.net.Uri;
 import android.webkit.WebBackForwardList;
 import android.webkit.WebHistoryItem;
+import android.webkit.WebSettings;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -107,6 +108,100 @@ public final class WebVoice {
 			"^(?:go back to|back to|return to|reopen|open from history) (?:the )?(.+)$");
 	private static final Pattern PREV_PAGE = Pattern.compile(
 			"^(?:(?:go )?(?:to )?(?:the )?previous page|(?:go )?back a page)$");
+
+	// ---------------------------------------------------------------------------------------------
+	// Extra commands: picking by number, time jumps, loop, captions, quality, sleep timer, zoom...
+	// ---------------------------------------------------------------------------------------------
+
+	private static final String IDX = "(\\d{1,2}(?:st|nd|rd|th)?|(?:twenty|thirty)[ -](?:one|two|three|four|five|six|seven|eight|nine)|[a-z]+)";
+	private static final String NOUN = "(?:(?:result|number|link|video|item|option|choice|headline|story|no|#) ?)";
+	private static final String NOUN_AFTER = "(?: (?:result|link|video|item|one|option|headline|story))?";
+	private static final Pattern PICK1 = Pattern.compile(
+			"^(?:open|click|tap|select|choose|play|watch|go to|press)(?: on)?(?: the)? " + NOUN + "*" + IDX + NOUN_AFTER + "$");
+	private static final Pattern PICK2 = Pattern.compile("^(?:the )?" + NOUN + "+" + IDX + "$");
+	private static final Pattern PICK3 = Pattern.compile(
+			"^(?:the )?" + IDX + " (?:result|link|video|item|one|option|headline|story)$");
+	private static final Pattern NEXT_RESULT = Pattern.compile("^(?:next|following) (?:result|link|item|headline|story)$");
+	private static final Pattern PREV_RESULT = Pattern.compile(
+			"^(?:previous|prior) (?:result|link|item|headline|story)$");
+	private static final Pattern OPEN_IT = Pattern.compile(
+			"^(?:open|select|click|choose|watch)(?: it| that| this| this one| that one| the selected one| " +
+					"the highlighted one)$|^(?:open|select|choose)$");
+	private static final Pattern SHOW_NUMBERS = Pattern.compile(
+			"^(?:(?:show|display|turn on|add|give me)(?: the)? (?:numbers|labels|number labels|link numbers|" +
+					"numbered links|result numbers)|number(?: the)? (?:links|results|videos|items)|" +
+					"label(?: the)? (?:links|results))$");
+	private static final Pattern HIDE_NUMBERS = Pattern.compile(
+			"^(?:hide|remove|clear|turn off|stop showing)(?: the)? (?:numbers|labels|number labels|link numbers|" +
+					"numbered links|result numbers)$");
+
+	private static final Pattern RESTART = Pattern.compile(
+			"^(?:restart|start over|start again|(?:play )?from the (?:start|beginning)|" +
+					"(?:go|jump|skip|seek) to (?:the )?(?:start|beginning))(?: of (?:the |this )?(?:video|song|track))?$|" +
+					"^restart (?:the |this )?(?:video|song|track)$");
+	private static final Pattern GOTO_TIME = Pattern.compile(
+			"^(?:go to|jump to|skip to|seek to|seek|move to|fast forward to|rewind to|start at|play from|play at)" +
+					"(?: the)?(?: (?:minute|time|timestamp|mark))? (.+)$");
+	private static final Pattern LOOP_ON = Pattern.compile(
+			"^(?:(?:turn|switch|set|put)(?: the)? )?(?:(?:loop|looping|repeat)(?: mode)? on|" +
+					"loop(?: this| the| it)?(?: video| song| track)?|repeat(?: this| the| it)?(?: video| song| track)?|" +
+					"(?:turn|switch|set) on (?:loop|looping|repeat))$");
+	private static final Pattern LOOP_OFF = Pattern.compile(
+			"^(?:(?:turn|switch|set)(?: the)? )?(?:(?:loop|looping|repeat)(?: mode)? off|" +
+					"(?:turn|switch|set) off (?:loop|looping|repeat)|" +
+					"(?:stop|no|don't|do not) (?:loop|looping|repeat|repeating)(?: this| the| it)?(?: video| song| track)?)$");
+	private static final Pattern SLEEP_AFTER = Pattern.compile(
+			"^(?:stop|pause|sleep|turn off|shut off)(?: the)?(?: video| playback| music| it)? (?:in|after|for) (.+)$");
+	private static final Pattern SLEEP_TIMER = Pattern.compile(
+			"^(?:(?:set|start) )?(?:a |the )?(?:sleep )?timer(?: for| of)? (.+)$");
+	private static final Pattern SLEEP_CANCEL = Pattern.compile(
+			"^(?:cancel|stop|clear|turn off|remove|disable)(?: the| my)?(?: sleep)? timer$|" +
+					"^(?:cancel|stop|clear)(?: the)? sleep(?: timer)?$");
+
+	private static final Pattern SKIP_AD = Pattern.compile(
+			"^skip(?: the| this| that)?(?: ad| ads| advert| advertisement| commercial)$");
+	private static final Pattern CAPTIONS = Pattern.compile(
+			"^(?:(?:turn|switch|set) )?(?:(on|off) )?(?:closed )?(?:captions?|subtitles?|cc)(?: (on|off))?$|" +
+					"^(?:(enable|disable|show|hide) )(?:the )?(?:closed )?(?:captions?|subtitles?|cc)$");
+	private static final Pattern QUALITY = Pattern.compile(
+			"^(?:(?:set|change|switch)(?: the)?(?: video)? )?(?:quality|resolution)(?: to| at)? (.+)$");
+	private static final Pattern LIKE = Pattern.compile(
+			"^(?:(?:give (?:it|this|the video) a )?(?:like|thumbs? up)|like (?:this|the|it)(?: video| song)?)$");
+	private static final Pattern UNLIKE = Pattern.compile(
+			"^(?:unlike|remove (?:the |my )?like|undo (?:the |my )?like)(?: this| it| the video| this video)?$");
+	private static final Pattern WATCH_LATER = Pattern.compile(
+			"^(?:(?:save|add)(?: this| the| it)?(?: video)?(?: to| for| in)?(?: my| the)? watch ?later" +
+					"(?: list| playlist)?|watch ?later|save (?:it |this |the video )?for later)$");
+	private static final Pattern NEXT_VIDEO = Pattern.compile("^next video$");
+	private static final Pattern PREV_VIDEO = Pattern.compile("^(?:previous|last) video$");
+
+	private static final Pattern SCROLL_EDGE = Pattern.compile(
+			"^(?:(?:scroll|go|jump)(?: all the way)?(?: back)?(?: to)?(?: the)? (top|bottom)(?: of (?:the )?page)?|" +
+					"(?:back )?to the (top|bottom)|(top|bottom) of (?:the )?page)$");
+	private static final Pattern GO_HOME = Pattern.compile(
+			"^(?:(?:go|take me|navigate)(?: to)?(?: the| my)? )?(?:home ?page|home|start page)$");
+	private static final Pattern STOP_LOADING = Pattern.compile(
+			"^(?:stop|cancel)(?: the)?(?: page)?(?: loading| reloading)$|^stop the page$");
+	private static final Pattern ZOOM = Pattern.compile(
+			"^zoom (in|out)(?: a (?:bit|little))?$|^(?:make )?(?:the )?(?:text|page|it) (bigger|larger|smaller)$|" +
+					"^(?:reset|default|normal) zoom$|^zoom (?:reset|normal)$");
+	private static final Pattern DESKTOP = Pattern.compile(
+			"^(?:(?:turn|switch|set|enable|disable|request|use|stop using)(?: to)?(?: the)? )?(?:(on|off) )?" +
+					"desktop(?: mode| site| version| view)(?: (on|off))?$");
+	private static final Pattern MOBILE_MODE = Pattern.compile(
+			"^(?:(?:switch|go|turn) (?:to|back to) )?(?:mobile|phone) (?:mode|site|version|view)$");
+	private static final Pattern FIND = Pattern.compile(
+			"^(?:find(?: on| in)?(?: the| this)? page|search (?:the |this )?page for|find)(?: for)? (.+)$");
+	private static final Pattern FIND_NEXT = Pattern.compile(
+			"^(?:next (?:match|find|hit|occurrence)|find next)$");
+	private static final Pattern FIND_PREV = Pattern.compile(
+			"^(?:(?:previous|last|prior) (?:match|find|hit|occurrence)|find (?:previous|prev))$");
+	private static final Pattern FIND_CLEAR = Pattern.compile(
+			"^(?:clear|stop|cancel|end|exit|close|remove)(?: the| my)? " +
+					"(?:find(?:ing)?|matches|highlights?|find on page|page search)$");
+	private static final Pattern NEXT_PAGE = Pattern.compile("^(?:go to )?(?:the )?next page$");
+	private static final Pattern LOAD_MORE = Pattern.compile(
+			"^(?:(?:load|show|see|view|get) more(?: results| stories| videos| items| posts| comments)?|more results)$");
 
 	private WebVoice() {
 	}
@@ -435,6 +530,7 @@ public final class WebVoice {
 	private static boolean isKnown(String t, boolean youtube, Predicate<String> extraKnown) {
 		if ((extraKnown != null) && extraKnown.test(t)) return true;
 		if (TabVoiceCommand.parse(t) != null) return true;
+		if (extra(null, t, youtube, false)) return true;
 		return STOP_READING.matcher(t).matches() || READ_HEADLINES.matcher(t).matches() ||
 				READ_TITLE.matcher(t).matches() || READ_PAGE.matcher(t).matches() ||
 				BOOKMARK_ADD.matcher(t).matches() || BOOKMARK_REMOVE.matcher(t).matches() ||
@@ -543,6 +639,9 @@ public final class WebVoice {
 			readPage(web);
 			return true;
 		}
+
+		// Numbers, time jumps, loop, captions, quality, zoom, find on page...
+		if (extra(web, t, youtube, true)) return true;
 		if ((m = BOOKMARK_ADD.matcher(t)).matches()) {
 			addBookmark(web, m.group(1));
 			return true;
@@ -1063,7 +1162,36 @@ public final class WebVoice {
 		});
 	}
 
+	/**
+	 * Reads the results of the page with their numbers, and shows the numbers on the page, so that they can be
+	 * opened with "open result 3". Pages without links to number are read the old way, by their headings.
+	 */
 	private static void readHeadlines(FermataWebView web, boolean youtube) {
+		web.evaluateJavascript(NUM_JS + "window.__fermataNum.read();", r -> {
+			String s = jsString(r);
+
+			try {
+				JSONArray a = (s == null) ? null : new JSONArray(s);
+				if ((a == null) || (a.length() == 0)) {
+					readHeadlinesPlain(web, youtube);
+					return;
+				}
+
+				StringBuilder sb = new StringBuilder();
+				for (int i = 0; i < a.length(); i++) {
+					sb.append(i + 1).append(": ").append(a.optString(i)).append(". ");
+				}
+				sb.append("Say open result and a number.");
+				show(web, "Reading " + a.length() + " results", 4000);
+				readAloud(web, sb.toString());
+			} catch (JSONException ex) {
+				Log.e(ex, "Failed to read the results");
+				readHeadlinesPlain(web, youtube);
+			}
+		});
+	}
+
+	private static void readHeadlinesPlain(FermataWebView web, boolean youtube) {
 		web.evaluateJavascript(HEADLINES_JS.replace("__YOUTUBE__", String.valueOf(youtube)), r -> {
 			String s = jsString(r);
 
@@ -1259,5 +1387,936 @@ public final class WebVoice {
 		}
 
 		say(web, "I couldn't find " + arg + " in your history");
+	}
+
+	/**
+	 * The extra commands. Called with run = false it only tells whether the text is one of them (to split
+	 * "a and b" and to know what is a command), with run = true it also does it.
+	 */
+	private static boolean extra(FermataWebView web, String t, boolean youtube, boolean run) {
+		Matcher m;
+
+		// Numbered links and results
+		if (SHOW_NUMBERS.matcher(t).matches()) {
+			if (run) showNumbers(web);
+			return true;
+		}
+		if (HIDE_NUMBERS.matcher(t).matches()) {
+			if (run) hideNumbers(web);
+			return true;
+		}
+		if (NEXT_RESULT.matcher(t).matches()) {
+			if (run) stepResult(web, 1);
+			return true;
+		}
+		if (PREV_RESULT.matcher(t).matches()) {
+			if (run) stepResult(web, -1);
+			return true;
+		}
+		if (OPEN_IT.matcher(t).matches()) {
+			if (run) openSelected(web);
+			return true;
+		}
+		if (!youtube && NEXT_VIDEO.matcher(t).matches()) {
+			if (run) videoButton(web, true);
+			return true;
+		}
+		if (!youtube && PREV_VIDEO.matcher(t).matches()) {
+			if (run) videoButton(web, false);
+			return true;
+		}
+
+		int n = pickIndex(t);
+		if (n >= 0) {
+			if (run) pick(web, n);
+			return true;
+		}
+
+		// Time
+		if (RESTART.matcher(t).matches()) {
+			if (run) media(web, "v.currentTime = 0; var p = v.play(); if (p && p.catch) p.catch(function () {});",
+					"Restarted");
+			return true;
+		}
+		if ((m = GOTO_TIME.matcher(t)).matches()) {
+			int secs = parseTime(m.group(1));
+			if (secs >= 0) {
+				if (run) seekTo(web, secs);
+				return true;
+			}
+		}
+		if (LOOP_ON.matcher(t).matches()) {
+			if (run) media(web, "v.loop = true;", "Loop on");
+			return true;
+		}
+		if (LOOP_OFF.matcher(t).matches()) {
+			if (run) media(web, "v.loop = false;", "Loop off");
+			return true;
+		}
+		if (SLEEP_CANCEL.matcher(t).matches()) {
+			if (run) cancelSleep(web, true);
+			return true;
+		}
+		if (((m = SLEEP_AFTER.matcher(t)).matches() || (m = SLEEP_TIMER.matcher(t)).matches())) {
+			int secs = parseDuration(m.group(1));
+			if (secs > 0) {
+				if (run) setSleep(web, secs);
+				return true;
+			}
+		}
+
+		// YouTube and video players
+		if (SKIP_AD.matcher(t).matches()) {
+			if (run) skipAd(web);
+			return true;
+		}
+		if ((m = CAPTIONS.matcher(t)).matches()) {
+			if (run) {
+				String s = (m.group(1) != null) ? m.group(1) : (m.group(2) != null) ? m.group(2) : m.group(3);
+				captions(web, !((s != null) && (s.equals("off") || s.equals("disable") || s.equals("hide"))));
+			}
+			return true;
+		}
+		if ((m = QUALITY.matcher(t)).matches()) {
+			int q = parseQuality(m.group(1));
+			if (q >= 0) {
+				if (run) quality(web, q);
+				return true;
+			}
+		}
+		if (LIKE.matcher(t).matches()) {
+			if (run) like(web, true);
+			return true;
+		}
+		if (UNLIKE.matcher(t).matches()) {
+			if (run) like(web, false);
+			return true;
+		}
+		if (WATCH_LATER.matcher(t).matches()) {
+			if (run) watchLater(web);
+			return true;
+		}
+		// Browsing
+		if ((m = SCROLL_EDGE.matcher(t)).matches()) {
+			if (run) {
+				String s = (m.group(1) != null) ? m.group(1) : (m.group(2) != null) ? m.group(2) : m.group(3);
+				web.evaluateJavascript("window.scrollTo(0, " + ("top".equals(s) ? "0" :
+						"Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0)") +
+						");", null);
+			}
+			return true;
+		}
+		if (!youtube && GO_HOME.matcher(t).matches()) {
+			if (run) goHome(web);
+			return true;
+		}
+		if (STOP_LOADING.matcher(t).matches()) {
+			if (run) {
+				web.stopLoading();
+				say(web, "Stopped loading", 2000);
+			}
+			return true;
+		}
+		if ((m = ZOOM.matcher(t)).matches()) {
+			if (run) {
+				String s = (m.group(1) != null) ? m.group(1) : m.group(2);
+				zoom(web, (s == null) ? 0 : (s.equals("in") || s.equals("bigger") || s.equals("larger")) ? 1 : -1);
+			}
+			return true;
+		}
+		if ((m = DESKTOP.matcher(t)).matches()) {
+			if (run) {
+				String s = (m.group(1) != null) ? m.group(1) : m.group(2);
+				boolean off = "off".equals(s) || t.startsWith("disable") || t.startsWith("stop using");
+				desktop(web, (s == null && !off) ? null : !off);
+			}
+			return true;
+		}
+		if (MOBILE_MODE.matcher(t).matches()) {
+			if (run) desktop(web, false);
+			return true;
+		}
+		if (FIND_NEXT.matcher(t).matches()) {
+			if (run) findStep(web, true);
+			return true;
+		}
+		if (FIND_PREV.matcher(t).matches()) {
+			if (run) findStep(web, false);
+			return true;
+		}
+		if (FIND_CLEAR.matcher(t).matches()) {
+			if (run) findClear(web);
+			return true;
+		}
+		if ((m = FIND.matcher(t)).matches()) {
+			if (run) find(web, m.group(1).trim());
+			return true;
+		}
+		if (NEXT_PAGE.matcher(t).matches()) {
+			if (run) nextPage(web);
+			return true;
+		}
+		if (LOAD_MORE.matcher(t).matches()) {
+			if (run) loadMore(web);
+			return true;
+		}
+
+		return false;
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Numbers: "open result 3", "next result", "open it"
+	// ---------------------------------------------------------------------------------------------
+
+	/**
+	 * Numbers the links of the page: the results of a search, the headlines of a news site, the videos
+	 * of YouTube. Badges with the numbers are drawn over them, so that the person can see what to say.
+	 * Defines window.__fermataNum once; safe to run again.
+	 */
+	private static final String NUM_JS = """
+			(function () {
+			  if (window.__fermataNum) return;
+			  var S = window.__fermataNum = {items: [], cur: -1, href: '', on: false, badges: [], timer: null, hl: null};
+			  var MAX = 30;
+			  function clean(t) { return String(t || '').replace(/\\s+/g, ' ').trim(); }
+			  function vis(el) {
+			    if (!el || !el.getClientRects().length) return false;
+			    var r = el.getBoundingClientRect();
+			    if (r.width < 8 || r.height < 8) return false;
+			    var cs = getComputedStyle(el);
+			    return cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity) > 0.1;
+			  }
+			  function inChrome(el) {
+			    return !!(el.closest && el.closest(
+			      'nav,header,footer,aside,[role=navigation],[role=banner],[role=contentinfo],[id^=__fermata]'));
+			  }
+			  function ytId(h) {
+			    var m = /[?&]v=([\\w-]{6,})/.exec(h) || /\\/shorts\\/([\\w-]{6,})/.exec(h);
+			    return m ? m[1] : null;
+			  }
+			  function ytTitle(a) {
+			    var l = a.getAttribute('aria-label') || a.getAttribute('title') || '';
+			    l = l.split(/ - \\d+ (?:seconds?|minutes?|hours?)/)[0];
+			    if (clean(l).length < 4) {
+			      var h = a.closest('ytm-video-with-context-renderer,ytm-compact-video-renderer,ytm-rich-item-renderer,' +
+			        'ytm-shorts-lockup-view-model,ytm-media-item,yt-lockup-view-model');
+			      var t = h && h.querySelector('h3,h4,.media-item-headline,.compact-media-item-headline,[class*=title]');
+			      l = t ? t.textContent : (a.textContent || '');
+			    }
+			    return clean(l);
+			  }
+			  function collect() {
+			    var out = [], seen = Object.create(null);
+			    function add(el, text, key) {
+			      text = clean(text);
+			      if (text.length < 3 || seen[key]) return;
+			      seen[key] = 1;
+			      out.push({el: el, text: text.substring(0, 140)});
+			    }
+			    var as = document.querySelectorAll('a[href]'), i;
+			    if (/(^|\\.)youtube\\.com$/.test(location.hostname)) {
+			      for (i = 0; i < as.length && out.length < MAX; i++) {
+			        var id = ytId(as[i].href || '');
+			        if (!id || !vis(as[i]) || as[i].closest('.html5-video-player,#player,ytm-player')) continue;
+			        add(as[i], ytTitle(as[i]), id);
+			      }
+			      return out;
+			    }
+			    var cand = [], nh = 0, here = location.href.split('#')[0];
+			    for (i = 0; i < as.length; i++) {
+			      var a = as[i], h = a.href || '';
+			      if (!/^https?:/i.test(h) || h.split('#')[0] === here || !vis(a) || inChrome(a)) continue;
+			      var img = a.querySelector('img');
+			      var t = clean(a.getAttribute('aria-label') || a.textContent || (img && img.alt) || '');
+			      var hd = a.querySelector('h1,h2,h3,h4,h5,[role=heading]') ||
+			        (a.closest && a.closest('h1,h2,h3,h4,h5,[role=heading]'));
+			      if (hd) {
+			        t = clean(hd.textContent) || t;
+			        nh++;
+			      } else if (t.length < 25) {
+			        continue;
+			      }
+			      cand.push({a: a, t: t, h: h.split('#')[0], hd: !!hd});
+			    }
+			    for (i = 0; i < cand.length && out.length < MAX; i++) {
+			      if (nh >= 3 && !cand[i].hd) continue;
+			      add(cand[i].a, cand[i].t, cand[i].h);
+			    }
+			    return out;
+			  }
+			  function clearBadges() {
+			    for (var i = 0; i < S.badges.length; i++) {
+			      if (S.badges[i].parentNode) S.badges[i].parentNode.removeChild(S.badges[i]);
+			    }
+			    S.badges = [];
+			    if (S.timer) { clearInterval(S.timer); S.timer = null; }
+			  }
+			  function place() {
+			    for (var i = 0; i < S.badges.length; i++) {
+			      var b = S.badges[i], el = S.items[i] && S.items[i].el;
+			      if (!el || !el.isConnected) { b.style.display = 'none'; continue; }
+			      var r = el.getBoundingClientRect();
+			      b.style.display = 'block';
+			      b.style.left = Math.max(0, r.left + window.scrollX) + 'px';
+			      b.style.top = Math.max(0, r.top + window.scrollY) + 'px';
+			    }
+			  }
+			  function showBadges() {
+			    clearBadges();
+			    if (!document.body) return;
+			    for (var i = 0; i < S.items.length; i++) {
+			      var b = document.createElement('div');
+			      b.id = '__fermataNumBadge' + i;
+			      b.textContent = String(i + 1);
+			      b.style.cssText = 'position:absolute;z-index:2147483645;min-width:30px;height:30px;line-height:26px;' +
+			        'padding:0 6px;box-sizing:border-box;text-align:center;border-radius:15px;background:#ffd600;' +
+			        'color:#000;font:bold 18px sans-serif;border:2px solid #000;pointer-events:none;';
+			      document.body.appendChild(b);
+			      S.badges.push(b);
+			    }
+			    place();
+			    S.timer = setInterval(place, 700);
+			  }
+			  function fresh(force) {
+			    var ok = !force && S.items.length > 0 && S.href === location.href;
+			    for (var i = 0; ok && i < S.items.length; i++) if (!S.items[i].el.isConnected) ok = false;
+			    if (!ok) {
+			      S.items = collect();
+			      S.href = location.href;
+			      S.cur = -1;
+			      if (S.on) showBadges();
+			    }
+			    return S.items.length;
+			  }
+			  function mark(i) {
+			    if (S.hl) { try { S.hl.style.outline = S.hlOld || ''; } catch (e) {} }
+			    S.cur = i;
+			    var el = S.items[i].el;
+			    S.hl = el;
+			    S.hlOld = el.style.outline;
+			    el.style.outline = '4px solid #ffd600';
+			    try { el.scrollIntoView({block: 'center'}); } catch (e) {}
+			  }
+			  function on() { if (!S.on) { S.on = true; showBadges(); } }
+			  S.show = function () {
+			    S.on = true;
+			    fresh(true);
+			    showBadges();
+			    return JSON.stringify({count: S.items.length});
+			  };
+			  S.hide = function () {
+			    S.on = false;
+			    clearBadges();
+			    if (S.hl) { try { S.hl.style.outline = S.hlOld || ''; } catch (e) {} S.hl = null; }
+			    return JSON.stringify({count: 0});
+			  };
+			  S.read = function () {
+			    S.on = true;
+			    fresh(true);
+			    showBadges();
+			    var t = [];
+			    for (var i = 0; i < S.items.length && i < 10; i++) t.push(S.items[i].text);
+			    return JSON.stringify(t);
+			  };
+			  S.pick = function (n) {
+			    var len = fresh(false);
+			    if (!len) return JSON.stringify({ok: false, count: 0});
+			    var i = (n === 0) ? len - 1 : n - 1;
+			    if (i < 0 || i >= len) return JSON.stringify({ok: false, count: len});
+			    on();
+			    mark(i);
+			    S.items[i].el.click();
+			    return JSON.stringify({ok: true, n: i + 1, text: S.items[i].text, count: len});
+			  };
+			  S.step = function (dir) {
+			    var len = fresh(false);
+			    if (!len) return JSON.stringify({ok: false, count: 0});
+			    var i = (S.cur < 0) ? ((dir > 0) ? 0 : len - 1) : S.cur + dir;
+			    if (i < 0 || i >= len) return JSON.stringify({ok: false, count: len, edge: true});
+			    on();
+			    mark(i);
+			    return JSON.stringify({ok: true, n: i + 1, text: S.items[i].text, count: len});
+			  };
+			  S.openCur = function () {
+			    if (S.cur < 0 || !S.items[S.cur] || !S.items[S.cur].el.isConnected) return JSON.stringify({ok: false});
+			    var it = S.items[S.cur];
+			    it.el.click();
+			    return JSON.stringify({ok: true, n: S.cur + 1, text: it.text});
+			  };
+			})();
+			""";
+
+	private static void numCall(FermataWebView web, String call, boolean tap, Consumer<JSONObject> done) {
+		if (tap) web.markTrustedTap(); // opening a link may take the page to another address
+		web.evaluateJavascript(NUM_JS + "window.__fermataNum." + call + ";", r -> {
+			String s = jsString(r);
+			if (s == null) {
+				say(web, "I couldn't number this page");
+				return;
+			}
+			try {
+				done.accept(new JSONObject(s));
+			} catch (JSONException ex) {
+				Log.e(ex, "Failed to read the numbered links");
+				say(web, "I couldn't number this page");
+			}
+		});
+	}
+
+	private static void showNumbers(FermataWebView web) {
+		numCall(web, "show()", false, o -> {
+			int c = o.optInt("count");
+			if (c == 0) say(web, "I couldn't find any results to number");
+			else say(web, c + " results numbered. Say open result and a number.", 5000);
+		});
+	}
+
+	private static void hideNumbers(FermataWebView web) {
+		numCall(web, "hide()", false, o -> show(web, "Numbers hidden", 2000));
+	}
+
+	private static void pick(FermataWebView web, int n) {
+		numCall(web, "pick(" + n + ")", true, o -> {
+			if (o.optBoolean("ok")) {
+				say(web, "Opening " + o.optInt("n") + ": " + o.optString("text"), 4000);
+			} else if (o.optInt("count") == 0) {
+				say(web, "I couldn't find any results on this page");
+			} else {
+				say(web, "There are only " + o.optInt("count") + " results");
+			}
+		});
+	}
+
+	private static void stepResult(FermataWebView web, int dir) {
+		numCall(web, "step(" + dir + ")", false, o -> {
+			if (o.optBoolean("ok")) {
+				say(web, "Result " + o.optInt("n") + ": " + o.optString("text") + ". Say open it.", 6000);
+			} else if (o.optInt("count") == 0) {
+				say(web, "I couldn't find any results on this page");
+			} else {
+				say(web, (dir > 0) ? "That's the last result" : "That's the first result");
+			}
+		});
+	}
+
+	private static void openSelected(FermataWebView web) {
+		numCall(web, "openCur()", true, o -> {
+			if (o.optBoolean("ok")) say(web, "Opening " + o.optInt("n") + ": " + o.optString("text"), 4000);
+			else say(web, "Nothing is selected. Say next result first, or open result and a number.");
+		});
+	}
+
+	/** The result number that the text asks for (0 = the last one), or -1. */
+	private static int pickIndex(String t) {
+		Matcher m;
+		if ((m = PICK1.matcher(t)).matches() || (m = PICK2.matcher(t)).matches() ||
+				(m = PICK3.matcher(t)).matches()) {
+			return parseIndex(m.group(1));
+		}
+		return -1;
+	}
+
+	private static int parseIndex(String s) {
+		s = s.trim().toLowerCase(Locale.ROOT).replace('-', ' ');
+		if (s.equals("last")) return 0;
+		Matcher m = Pattern.compile("^(\\d{1,2})(?:st|nd|rd|th)?$").matcher(s);
+		if (m.matches()) {
+			int n = Integer.parseInt(m.group(1));
+			return ((n >= 1) && (n <= 30)) ? n : -1;
+		}
+		switch (s) {
+			case "first": return 1;
+			case "second": return 2;
+			case "third": return 3;
+			case "fourth": return 4;
+			case "fifth": return 5;
+			case "sixth": return 6;
+			case "seventh": return 7;
+			case "eighth": return 8;
+			case "ninth": return 9;
+			case "tenth": return 10;
+			case "eleventh": return 11;
+			case "twelfth": return 12;
+			case "thirteenth": return 13;
+			case "fourteenth": return 14;
+			case "fifteenth": return 15;
+			case "sixteenth": return 16;
+			case "seventeenth": return 17;
+			case "eighteenth": return 18;
+			case "nineteenth": return 19;
+			case "twentieth": return 20;
+			default: break;
+		}
+		if (s.equals("a") || s.equals("an")) return -1;
+		double d = wordNumber(s);
+		return ((d >= 1) && (d <= 30) && (d == Math.floor(d))) ? (int) d : -1;
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Numbers and times in words
+	// ---------------------------------------------------------------------------------------------
+
+	private static final String[] SMALL = {"zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
+			"nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+			"eighteen", "nineteen"};
+	private static final String[] TENS = {"", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
+			"eighty", "ninety"};
+
+	private static int smallNumber(String w) {
+		for (int i = 0; i < SMALL.length; i++) if (SMALL[i].equals(w)) return i;
+		for (int i = 2; i < TENS.length; i++) if (TENS[i].equals(w)) return i * 10;
+		return -1;
+	}
+
+	/** A number in digits or words ("5", "twenty five", "half an", "a"), or -1. */
+	private static double wordNumber(String s) {
+		s = s.trim().toLowerCase(Locale.ROOT).replace('-', ' ');
+		if (s.isEmpty()) return -1;
+		try {
+			double d = Double.parseDouble(s);
+			return (d >= 0) ? d : -1;
+		} catch (NumberFormatException ex) {
+			// words
+		}
+		if (s.equals("half") || s.equals("half a") || s.equals("half an")) return 0.5;
+		if (s.equals("a") || s.equals("an")) return 1;
+		String[] p = s.split(" ");
+		if (p.length == 1) return smallNumber(p[0]);
+		if (p.length == 2) {
+			int a = smallNumber(p[0]);
+			int b = smallNumber(p[1]);
+			return ((a >= 20) && (a % 10 == 0) && (b >= 1) && (b <= 9)) ? (a + b) : -1;
+		}
+		return -1;
+	}
+
+	private static final Pattern DUR_PART = Pattern.compile(
+			"(\\d+(?:\\.\\d+)?|[a-z]+(?:[- ][a-z]+)?) ?(hours?|hrs?|minutes?|mins?|seconds?|secs?)");
+
+	/** "5 minutes", "an hour", "half an hour", "1 minute 30 seconds": the seconds, or -1. */
+	private static int parseDuration(String s) {
+		s = s.trim().replaceAll("\\band\\b", " ").replaceAll("\\s+", " ").trim();
+		if (s.isEmpty()) return -1;
+		Matcher m = DUR_PART.matcher(s);
+		double total = 0;
+		int end = 0;
+		boolean any = false;
+
+		while (m.find()) {
+			if (!s.substring(end, m.start()).trim().isEmpty()) return -1;
+			double n = wordNumber(m.group(1));
+			if (n < 0) return -1;
+			String u = m.group(2);
+			total += n * (u.startsWith("h") ? 3600 : u.startsWith("m") ? 60 : 1);
+			end = m.end();
+			any = true;
+		}
+
+		if (!any || !s.substring(end).trim().isEmpty()) return -1;
+		return (int) Math.round(total);
+	}
+
+	private static final Pattern CLOCK = Pattern.compile("^(\\d{1,2}):(\\d{2})(?::(\\d{2}))?$");
+	private static final Pattern MIN_SEC = Pattern.compile("^(\\d{1,2}) (\\d{2})$");
+
+	/** A position in the video: "1:30", "1 30", "5 minutes", "1 minute 30 seconds". The seconds, or -1. */
+	private static int parseTime(String s) {
+		s = s.trim().replaceAll(" mark$", "").trim();
+		Matcher m = CLOCK.matcher(s);
+		if (m.matches()) {
+			int a = Integer.parseInt(m.group(1));
+			int b = Integer.parseInt(m.group(2));
+			if (b >= 60) return -1;
+			if (m.group(3) == null) return a * 60 + b;
+			int c = Integer.parseInt(m.group(3));
+			return (c >= 60) ? -1 : (a * 3600 + b * 60 + c);
+		}
+		if ((m = MIN_SEC.matcher(s)).matches()) {
+			int b = Integer.parseInt(m.group(2));
+			return (b >= 60) ? -1 : (Integer.parseInt(m.group(1)) * 60 + b);
+		}
+		return parseDuration(s);
+	}
+
+	private static String clock(int secs) {
+		int h = secs / 3600;
+		int mi = (secs % 3600) / 60;
+		int se = secs % 60;
+		return (h > 0) ? String.format(Locale.ROOT, "%d:%02d:%02d", h, mi, se) :
+				String.format(Locale.ROOT, "%d:%02d", mi, se);
+	}
+
+	private static String words(int secs) {
+		int h = secs / 3600;
+		int mi = (secs % 3600) / 60;
+		int se = secs % 60;
+		List<String> p = new ArrayList<>();
+		if (h > 0) p.add(h + ((h == 1) ? " hour" : " hours"));
+		if (mi > 0) p.add(mi + ((mi == 1) ? " minute" : " minutes"));
+		if ((se > 0) || p.isEmpty()) p.add(se + ((se == 1) ? " second" : " seconds"));
+		return String.join(" ", p);
+	}
+
+	private static void seekTo(FermataWebView web, int secs) {
+		media(web, "var max = isFinite(v.duration) ? v.duration : " + secs + ";" +
+				" v.currentTime = Math.max(0, Math.min(max, " + secs + "));", "Jumped to " + clock(secs));
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Sleep timer
+	// ---------------------------------------------------------------------------------------------
+
+	private static final android.os.Handler TIMER_HANDLER = new android.os.Handler(android.os.Looper.getMainLooper());
+	private static Runnable sleepTask;
+
+	private static void setSleep(FermataWebView web, int secs) {
+		cancelSleep(web, false);
+		sleepTask = () -> {
+			sleepTask = null;
+			try {
+				media(web, "v.pause();", null);
+				MainActivityDelegate.get(web.getContext()).getMediaSessionCallback().onPause();
+				say(web, "Sleep timer finished");
+			} catch (Exception ex) {
+				Log.e(ex, "Sleep timer failed");
+			}
+		};
+		TIMER_HANDLER.postDelayed(sleepTask, secs * 1000L);
+		say(web, "Stopping in " + words(secs), 3000);
+	}
+
+	private static void cancelSleep(FermataWebView web, boolean tell) {
+		boolean was = sleepTask != null;
+		if (was) {
+			TIMER_HANDLER.removeCallbacks(sleepTask);
+			sleepTask = null;
+		}
+		if (tell) say(web, was ? "Sleep timer cancelled" : "There's no sleep timer");
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// YouTube and video players
+	// ---------------------------------------------------------------------------------------------
+
+	private static final String SKIP_AD_JS = """
+			(function () {
+			  var sel = '.ytp-ad-skip-button,.ytp-ad-skip-button-modern,.ytp-skip-ad-button,' +
+			    '.ytp-ad-skip-button-container button,.ytp-ad-skip-button-slot button,button[class*="skip-button"],' +
+			    '.videoAdUiSkipButton,.ytm-skip-ad-button button,[class*="skip-ad"] button';
+			  var l = document.querySelectorAll(sel);
+			  for (var i = 0; i < l.length; i++) {
+			    if (l[i].getClientRects().length) { l[i].click(); return 'ok'; }
+			  }
+			  var p = document.querySelector('.html5-video-player');
+			  if (p && p.classList.contains('ad-showing')) return 'wait';
+			  return 'none';
+			})()""";
+
+	private static void skipAd(FermataWebView web) {
+		web.evaluateJavascript(SKIP_AD_JS, r -> {
+			if (r == null) return;
+			if (r.contains("ok")) say(web, "Skipped ad", 2000);
+			else if (r.contains("wait")) say(web, "This ad can't be skipped yet");
+			else say(web, "There's no ad to skip");
+		});
+	}
+
+	private static final String CAPTIONS_JS = """
+			(function (want) {
+			  var b = document.querySelector('.ytp-subtitles-button,button[aria-label*="ubtitles" i],' +
+			    'button[aria-label*="aptions" i],button[aria-label^="CC" i],.ytm-closed-captioning-button button');
+			  if (!b) return 'none';
+			  var p = b.getAttribute('aria-pressed');
+			  if (p === null) { b.click(); return 'toggled'; }
+			  if ((p === 'true') === want) return 'same';
+			  b.click();
+			  return 'ok';
+			})(__WANT__)""";
+
+	private static void captions(FermataWebView web, boolean on) {
+		web.evaluateJavascript(CAPTIONS_JS.replace("__WANT__", String.valueOf(on)), r -> {
+			if (r == null) return;
+			String w = on ? "on" : "off";
+			if (r.contains("none")) say(web, "I couldn't find the captions button");
+			else if (r.contains("same")) say(web, "Captions are already " + w);
+			else if (r.contains("toggled")) say(web, "Toggled captions");
+			else say(web, "Captions " + w, 2000);
+		});
+	}
+
+	private static final String QUALITY_JS = """
+			(function (want) {
+			  var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+			  if (!p || !p.getAvailableQualityLevels) return 'none';
+			  if (want === 0) {
+			    try { p.setPlaybackQualityRange('auto'); } catch (e) {}
+			    try { p.setPlaybackQuality('auto'); } catch (e) {}
+			    return 'auto';
+			  }
+			  var names = {144: 'tiny', 240: 'small', 360: 'medium', 480: 'large', 720: 'hd720', 1080: 'hd1080',
+			    1440: 'hd1440', 2160: 'hd2160'};
+			  var heights = [144, 240, 360, 480, 720, 1080, 1440, 2160];
+			  var avail = p.getAvailableQualityLevels() || [];
+			  var pick = 0;
+			  for (var i = 0; i < heights.length; i++) {
+			    if (heights[i] <= want && avail.indexOf(names[heights[i]]) >= 0) pick = heights[i];
+			  }
+			  if (!pick) return 'unavailable';
+			  try { p.setPlaybackQualityRange(names[pick], names[pick]); } catch (e) {}
+			  try { p.setPlaybackQuality(names[pick]); } catch (e) {}
+			  return 'q' + pick + (pick === want ? '' : 'x');
+			})(__WANT__)""";
+
+	/** 0 = auto, or the height in pixels; -1 if it's not a quality. */
+	private static int parseQuality(String s) {
+		s = s.trim().replaceAll(" ?p$", "").replace("-", " ").trim();
+		switch (s) {
+			case "auto": case "automatic": return 0;
+			case "4k": case "four k": case "ultra hd": return 2160;
+			case "full hd": return 1080;
+			case "hd": return 720;
+			case "ten eighty": return 1080;
+			case "seven twenty": return 720;
+			case "four eighty": return 480;
+			case "three sixty": return 360;
+			case "two forty": return 240;
+			case "one forty four": return 144;
+			case "fourteen forty": return 1440;
+			case "twenty one sixty": return 2160;
+			default: break;
+		}
+		if (s.matches("\\d{3,4}")) {
+			int q = Integer.parseInt(s);
+			return (q == 144 || q == 240 || q == 360 || q == 480 || q == 720 || q == 1080 || q == 1440 || q == 2160) ?
+					q : -1;
+		}
+		return -1;
+	}
+
+	private static void quality(FermataWebView web, int q) {
+		web.evaluateJavascript(QUALITY_JS.replace("__WANT__", String.valueOf(q)), r -> {
+			if (r == null) return;
+			if (r.contains("none")) {
+				say(web, "No video player found");
+			} else if (r.contains("unavailable")) {
+				say(web, "That quality isn't available");
+			} else if (r.contains("auto")) {
+				say(web, "Quality auto", 2000);
+			} else {
+				Matcher m = Pattern.compile("q(\\d+)(x?)").matcher(r);
+				if (m.find()) {
+					say(web, ("x".equals(m.group(2)) ? "Closest available: " : "Quality ") + m.group(1) + "p", 2500);
+				}
+			}
+		});
+	}
+
+	private static final String LIKE_JS = """
+			(function (want) {
+			  var b = document.querySelector('like-button-view-model button,ytm-like-button-renderer button');
+			  if (!b) {
+			    var l = document.querySelectorAll('button[aria-label]');
+			    for (var i = 0; i < l.length; i++) {
+			      var a = l[i].getAttribute('aria-label').toLowerCase();
+			      if (a.indexOf('dislike') >= 0) continue;
+			      if (a.indexOf('like this video') >= 0 || /^(?:un)?like\\b/.test(a)) { b = l[i]; break; }
+			    }
+			  }
+			  if (!b) return 'none';
+			  var on = b.getAttribute('aria-pressed') === 'true';
+			  if (on === want) return want ? 'already' : 'notliked';
+			  b.click();
+			  return 'ok';
+			})(__WANT__)""";
+
+	private static void like(FermataWebView web, boolean like) {
+		web.evaluateJavascript(LIKE_JS.replace("__WANT__", String.valueOf(like)), r -> {
+			if (r == null) return;
+			if (r.contains("none")) say(web, "I couldn't find the like button");
+			else if (r.contains("already")) say(web, "Already liked");
+			else if (r.contains("notliked")) say(web, "You haven't liked this");
+			else say(web, like ? "Liked" : "Like removed", 2000);
+		});
+	}
+
+	private static final String SAVE_BUTTON_JS = """
+			(function () {
+			  var l = document.querySelectorAll('button,[role=button]');
+			  for (var i = 0; i < l.length; i++) {
+			    var t = ((l[i].getAttribute('aria-label') || '') + ' ' + (l[i].textContent || '')).toLowerCase()
+			      .replace(/\\s+/g, ' ').trim();
+			    if (!l[i].getClientRects().length) continue;
+			    if (t === 'save' || t.indexOf('save to playlist') >= 0 || /^save save/.test(t)) {
+			      l[i].click();
+			      return 'ok';
+			    }
+			  }
+			  return 'none';
+			})()""";
+
+	private static final String WATCH_LATER_JS = """
+			(function () {
+			  var l = document.querySelectorAll('ytm-playlist-add-to-option-renderer,yt-list-item-view-model,' +
+			    '[role=checkbox],[role=menuitemcheckbox],[role=option],li,button');
+			  for (var i = 0; i < l.length; i++) {
+			    var t = (l[i].textContent || '').toLowerCase().replace(/\\s+/g, ' ').trim();
+			    if (t.indexOf('watch later') === 0 && t.length < 40) {
+			      if (l[i].getAttribute('aria-checked') === 'true') return 'already';
+			      l[i].click();
+			      return 'ok';
+			    }
+			  }
+			  return 'none';
+			})()""";
+
+	private static void watchLater(FermataWebView web) {
+		web.evaluateJavascript(SAVE_BUTTON_JS, r -> {
+			if ((r == null) || r.contains("none")) {
+				say(web, "I couldn't find the save button. Are you signed in?");
+				return;
+			}
+			web.postDelayed(() -> web.evaluateJavascript(WATCH_LATER_JS, r2 -> {
+				if (r2 == null) return;
+				if (r2.contains("already")) say(web, "Already in Watch later");
+				else if (r2.contains("ok")) say(web, "Saved to Watch later", 2500);
+				else say(web, "I couldn't find Watch later in the list");
+			}), 1000);
+		});
+	}
+
+	private static void videoButton(FermataWebView web, boolean next) {
+		String sel = next ? ".ytp-next-button,button[aria-label^=\"Next\"],.player-control-next-button" :
+				".ytp-prev-button,button[aria-label^=\"Previous\"],.player-control-prev-button";
+		web.evaluateJavascript("(function () { var b = document.querySelector('" + sel.replace("\"", "\\\"") +
+				"'); if (b) { b.click(); return 'ok'; } return 'none'; })()", r -> {
+			if ((r != null) && r.contains("none")) say(web, next ? "There's no next video" : "There's no previous video");
+		});
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Browsing
+	// ---------------------------------------------------------------------------------------------
+
+	private static void goHome(FermataWebView web) {
+		String url = "https://www.google.com";
+		WebBrowserAddon a = web.getAddon();
+
+		// A bookmark called "home" (or "homepage", "start page") is the home page
+		if (a != null) {
+			for (Map.Entry<String, String> e : a.getBookmarks().entrySet()) {
+				String name = e.getValue();
+				if (name == null) continue;
+				name = name.trim().toLowerCase(Locale.ROOT);
+				if (name.equals("home") || name.equals("homepage") || name.equals("home page") ||
+						name.equals("start page")) {
+					url = e.getKey();
+					break;
+				}
+			}
+		}
+
+		say(web, "Going home", 2000);
+		web.loadUrl(url);
+	}
+
+	/** dir: 1 = bigger, -1 = smaller, 0 = back to normal. */
+	private static void zoom(FermataWebView web, int dir) {
+		WebSettings s = web.getSettings();
+		int z = (dir == 0) ? 100 : Math.max(50, Math.min(300, s.getTextZoom() + dir * 20));
+		s.setTextZoom(z);
+		say(web, "Zoom " + z + " percent", 2000);
+	}
+
+	/** on: null = switch. */
+	private static void desktop(FermataWebView web, Boolean on) {
+		WebBrowserAddon a = web.getAddon();
+
+		if ((a == null) || (web.getClass() != FermataWebView.class)) {
+			say(web, "Desktop mode isn't available on this tab");
+			return;
+		}
+
+		boolean v = (on == null) ? !a.isDesktopVersion() : on;
+		if (a.isDesktopVersion() == v) {
+			say(web, "Desktop mode is already " + (v ? "on" : "off"));
+			return;
+		}
+
+		a.setDesktopVersion(v); // the page is reloaded
+		say(web, v ? "Desktop mode on" : "Desktop mode off", 3000);
+	}
+
+	private static void find(FermataWebView web, String q) {
+		web.setFindListener((active, count, done) -> {
+			if (!done) return;
+			if (count == 0) say(web, "No matches for " + q, 3000);
+			else say(web, "Match " + (active + 1) + " of " + count, 2500);
+		});
+		web.findAllAsync(q);
+	}
+
+	private static void findStep(FermataWebView web, boolean next) {
+		web.findNext(next);
+	}
+
+	private static void findClear(FermataWebView web) {
+		web.setFindListener(null);
+		web.clearMatches();
+		show(web, "Find cleared", 2000);
+	}
+
+	private static final String NEXT_PAGE_JS = """
+			(function () {
+			  function vis(e) { return e.getClientRects().length > 0; }
+			  var re = /^(?:next(?: page)?|older(?: posts| entries| stories)?|[\\u203a\\u00bb\\u2192>]|next ?[\\u203a\\u00bb\\u2192>]|[\\u203a\\u00bb\\u2192>] ?next)$/i;
+			  var l = document.querySelectorAll('a[rel~=next][href],a[href],button,[role=button],[role=link]');
+			  for (var i = 0; i < l.length; i++) {
+			    if (!vis(l[i])) continue;
+			    var t = (l[i].getAttribute('aria-label') || l[i].textContent || l[i].title || '')
+			      .replace(/\\s+/g, ' ').trim();
+			    if ((l[i].matches && l[i].matches('a[rel~=next]')) || re.test(t) || /next (?:page|results)/i.test(t)) {
+			      try { l[i].scrollIntoView({block: 'center'}); } catch (e) {}
+			      l[i].click();
+			      return 'ok';
+			    }
+			  }
+			  var k = document.querySelector('link[rel=next][href]');
+			  if (k) { location.href = k.href; return 'ok'; }
+			  return 'none';
+			})()""";
+
+	private static final String LOAD_MORE_JS = """
+			(function () {
+			  var re = /^(?:(?:load|show|see|view|get) more(?: (?:results|stories|posts|comments|videos|items|replies))?|more (?:results|stories|posts))$/i;
+			  var l = document.querySelectorAll('button,[role=button],a[href],a');
+			  for (var i = 0; i < l.length; i++) {
+			    if (!l[i].getClientRects().length) continue;
+			    var t = (l[i].getAttribute('aria-label') || l[i].textContent || '').replace(/\\s+/g, ' ').trim();
+			    if (re.test(t)) {
+			      try { l[i].scrollIntoView({block: 'center'}); } catch (e) {}
+			      l[i].click();
+			      return 'ok';
+			    }
+			  }
+			  window.scrollTo(0, Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0));
+			  return 'scrolled';
+			})()""";
+
+	private static void nextPage(FermataWebView web) {
+		web.markTrustedTap();
+		web.evaluateJavascript(NEXT_PAGE_JS, r -> {
+			if (r == null) return;
+			if (r.contains("ok")) say(web, "Next page", 2000);
+			else say(web, "I couldn't find a next page link");
+		});
+	}
+
+	private static void loadMore(FermataWebView web) {
+		web.markTrustedTap();
+		web.evaluateJavascript(LOAD_MORE_JS, r -> {
+			if (r == null) return;
+			if (r.contains("scrolled")) say(web, "Scrolled to the bottom to load more", 2500);
+			else say(web, "Loading more", 2000);
+		});
 	}
 }
