@@ -292,11 +292,11 @@ public final class WebVoice {
 			})(__SPOKEN__);
 			""";
 
-	static void injectDictation(FermataWebView web) {
+	public static void injectDictation(FermataWebView web) {
 		web.evaluateJavascript(DICTATION_JS.replace("__EVENT_CALL__", JS_EVENT + "(" + JS_DICTATE + ", null)"), null);
 	}
 
-	static void injectButton(FermataWebView web) {
+	public static void injectButton(FermataWebView web) {
 		web.evaluateJavascript(BUTTON_JS.replace("__EVENT_CALL__", JS_EVENT + "(" + JS_VOICE_CONTROL + ", null)"),
 				null);
 	}
