@@ -31,10 +31,14 @@ import me.aap.utils.ui.activity.ActivityDelegate;
 public enum Action {
 	STOP(R.string.action_stop, m(MediaSessionCallback::onStop)),
 	PLAY(R.string.action_play, m(MediaSessionCallback::onPlay)),
-	PAUSE(R.string.action_pause, m(MediaSessionCallback::onPause)),
+	PAUSE(R.string.action_pause, m(cb -> {
+		// What plays may be the browser tab's video rather than the loaded item
+		if (!cb.isPlaying() && cb.pauseWebAudio()) return;
+		cb.onPause();
+	})),
 	PLAY_PAUSE(R.string.action_play_pause, m(cb -> {
 		if (cb.isPlaying()) cb.onPause();
-		else cb.onPlay();
+		else if (!cb.pauseWebAudio()) cb.onPlay();
 	})),
 	PREV(R.string.action_prev, m(MediaSessionCallback::onSkipToPrevious)),
 	NEXT(R.string.action_next, m(MediaSessionCallback::onSkipToNext)),
