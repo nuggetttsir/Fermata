@@ -232,6 +232,72 @@ public final class AdBlocker {
 			    t = setTimeout(function () { t = null; sweep(document); }, 400);
 			  }).observe(document.documentElement, {childList: true, subtree: true});
 
+			  // 5. Random pop-ups: overlays that show up by themselves, while the user isn't touching anything.
+			  var lastUser = -100000;
+			  function touched() { lastUser = Date.now(); }
+			  ['pointerdown', 'touchstart', 'touchend', 'mousedown', 'click', 'keydown', 'wheel'].forEach(function (t) {
+			    document.addEventListener(t, function (ev) { if (ev.isTrusted) touched(); }, true);
+			  });
+			  window.addEventListener('blur', touched); // a tap inside an embedded player frame
+			  try {
+			    if (window.Notification) Notification.requestPermission = function () { return Promise.resolve('denied'); };
+			  } catch (e) {}
+			  var KEEP_RE = /cookie|consent|gdpr|privacy|captcha|turnstile|challenge|cloudflare|cf-|age-?gate|login|log-in|signin|sign-in|player|video|chat|cart|checkout|payment|search|menu|nav|toast|snackbar/i;
+			  var POPUP_RE = /(^|[^a-z])(pop-?up|pop-?under|modal|overlay|interstitial|advert|adv|ads?|promo|sponsor|subscribe|newsletter|notification|push|install|offer|giveaway|banner)([^a-z]|$)/i;
+			  function hostOf(u) { try { return new URL(u, location.href).hostname; } catch (e) { return ''; } }
+			  function zOf(cs) { var z = parseInt(cs.zIndex, 10); return isNaN(z) ? 0 : z; }
+			  function isRandomPopup(el) {
+			    if (!el || el.nodeType !== 1 || !el.isConnected) return false;
+			    if (el === document.body || el === document.documentElement) return false;
+			    var tag = el.tagName;
+			    if (tag !== 'DIV' && tag !== 'IFRAME' && tag !== 'SECTION' && tag !== 'ASIDE' && tag !== 'DIALOG') return false;
+			    if (el.id && el.id.indexOf('__fermata') === 0) return false;
+			    if (Date.now() - lastUser < 2500) return false;
+			    var cs = getComputedStyle(el);
+			    if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.1) return false;
+			    if (cs.position !== 'fixed' && !(cs.position === 'absolute' && zOf(cs) >= 1000)) return false;
+			    var r = el.getBoundingClientRect();
+			    var area = (r.width * r.height) / (innerWidth * innerHeight);
+			    if (!(area >= 0.12 || (r.width >= innerWidth * 0.5 && r.height >= 50))) return false;
+			    if (el.querySelector('video,audio,canvas,object,embed')) return false;
+			    var fs = document.fullscreenElement;
+			    if (fs && (el === fs || el.contains(fs))) return false;
+			    var meta = (el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '');
+			    if (KEEP_RE.test(meta)) return false;
+			    if (POPUP_RE.test(meta)) return true;
+			    if (tag === 'IFRAME') return !!el.src && hostOf(el.src) !== location.hostname;
+			    var f = el.querySelector('iframe[src]');
+			    return !!f && hostOf(f.src) !== location.hostname;
+			  }
+			  function killPopup(el) {
+			    try { el.remove(); } catch (e) {}
+			    var b = document.body, h = document.documentElement;
+			    if (b && b.style.overflow === 'hidden') b.style.removeProperty('overflow');
+			    if (h && h.style.overflow === 'hidden') h.style.removeProperty('overflow');
+			  }
+			  function checkPopups(root) {
+			    if (!root || root.nodeType !== 1) return;
+			    if (isRandomPopup(root)) { killPopup(root); return; }
+			    var list = root.querySelectorAll ? root.querySelectorAll('div,iframe,aside,section,dialog') : [];
+			    for (var i = 0; i < list.length && i < 150; i++) {
+			      if (isRandomPopup(list[i])) killPopup(list[i]);
+			    }
+			  }
+			  var added = [], popTimer = null;
+			  new MutationObserver(function (muts) {
+			    for (var i = 0; i < muts.length && added.length < 200; i++) {
+			      var n = muts[i].addedNodes;
+			      for (var j = 0; j < n.length && added.length < 200; j++) if (n[j].nodeType === 1) added.push(n[j]);
+			    }
+			    if (popTimer || !added.length) return;
+			    popTimer = setTimeout(function () {
+			      var batch = added;
+			      added = []; popTimer = null;
+			      batch.forEach(checkPopups);
+			      setTimeout(function () { batch.forEach(checkPopups); }, 1500); // styles may arrive late
+			    }, 300);
+			  }).observe(document.documentElement, {childList: true, subtree: true});
+
 			  // 4. Hide empty ad containers.
 			  var css = 'ins.adsbygoogle,.adsbygoogle,[id^="google_ads_iframe"],[id^="div-gpt-ad"],' +
 			    '[data-ad-slot],[data-google-query-id],iframe[src*="doubleclick.net"],' +

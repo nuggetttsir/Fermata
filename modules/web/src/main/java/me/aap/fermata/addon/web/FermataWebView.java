@@ -71,6 +71,7 @@ public class FermataWebView extends WebView
 	private boolean keyNavigation;
 	private volatile boolean adBlockOn;
 	private volatile long lastTrustedTap = -100_000;
+	private volatile long lastTouch = -100_000;
 	private ScriptHandler adBlockScript;
 	private ScriptHandler webAudioScript;
 	// Per frame of the page: 1 - playing, 0 - not playing
@@ -186,6 +187,24 @@ public class FermataWebView extends WebView
 	}
 
 	/** The user really tapped a link (or submitted a form) within the last few seconds. */
+	/** The user touched this page within the last few seconds (used to tell pop-ups from requests). */
+	boolean hasRecentTouch() {
+		return SystemClock.uptimeMillis() - lastTouch < 8000;
+	}
+
+	/** The next navigation is the user's, e.g. a link tapped by a voice command. */
+	void markTrustedTap() {
+		lastTrustedTap = SystemClock.uptimeMillis();
+	}
+
+	void voiceControl() {
+		WebVoice.control(this);
+	}
+
+	void dictate() {
+		WebVoice.dictate(this);
+	}
+
 	boolean hasRecentTrustedTap() {
 		return SystemClock.uptimeMillis() - lastTrustedTap < 3000;
 	}
@@ -357,6 +376,8 @@ public class FermataWebView extends WebView
 
 	protected void pageLoaded(String uri) {
 		addFocusHighlight();
+		WebVoice.injectDictation(this);
+		if (isPlainBrowser()) WebVoice.injectButton(this);
 		injectWebAudioScriptIfNeeded();
 		getAddon().setLastUrl(uri);
 		getActivity().onSuccess(a -> {
@@ -429,6 +450,7 @@ public class FermataWebView extends WebView
 	@SuppressLint("ClickableViewAccessibility")
 	@Override
 	public boolean onTouchEvent(MotionEvent event) {
+		lastTouch = SystemClock.uptimeMillis();
 		if (isCar()) {
 			if (event.getAction() == ACTION_UP) checkTextInput();
 		}
@@ -440,7 +462,9 @@ public class FermataWebView extends WebView
 
 		Log.d("checkTextInput");
 		loadUrl("javascript:\n" + "function checkInput() {\n" + "  var e =  document.activeElement;" +
-				"\n" + "  if (e == null) return;\n" + "  if (e instanceof HTMLInputElement) {\n" + "    " +
+				"\n" + "  if (e == null) return;\n" +
+				"  if (window.__fermataDict && (Date.now() - window.__fermataDict.lastMic < 1500)) return;\n" +
+				"  if (e instanceof HTMLInputElement) {\n" + "    " +
 				JS_EVENT + '(' + JS_EDIT + ", e.value);\n" +
 				"  } else if(e.getAttribute('contenteditable') == 'true') {\n" + "    " + JS_EVENT + '(' +
 				JS_EDIT + ", e.innerText);\n" + "  }\n" + "}\n" + "setTimeout(checkInput, 500);");
@@ -529,6 +553,7 @@ public class FermataWebView extends WebView
 
 	@Override
 	public boolean onInterceptTouchEvent(MotionEvent ev) {
+		lastTouch = SystemClock.uptimeMillis();
 		FermataChromeClient chrome = getWebChromeClient();
 
 		if ((chrome != null) && chrome.isFullScreen()) {

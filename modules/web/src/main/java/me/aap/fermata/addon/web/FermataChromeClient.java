@@ -58,8 +58,17 @@ public class FermataChromeClient extends WebChromeClient {
 		return web;
 	}
 
+	/** A page showing a dialog on its own, with no touch, is a pop-up: drop it (browser tab only). */
+	private boolean blockDialog(JsResult result, boolean beforeUnload) {
+		if (!web.isAdBlockOn() || web.hasRecentTouch()) return false;
+		if (beforeUnload) result.confirm(); // let the page go
+		else result.cancel();
+		return true;
+	}
+
 	@Override
 	public boolean onJsAlert(WebView view, String url, String message, JsResult result) {
+		if (blockDialog(result, false)) return true;
 		Context ctx = view.getContext();
 		ActivityDelegate.get(ctx).createDialogBuilder(ctx)
 				.setTitle(android.R.drawable.ic_dialog_alert, android.R.string.dialog_alert_title)
@@ -71,6 +80,7 @@ public class FermataChromeClient extends WebChromeClient {
 
 	@Override
 	public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+		if (blockDialog(result, false)) return true;
 		Context ctx = view.getContext();
 		ActivityDelegate.get(ctx).createDialogBuilder(ctx)
 				.setMessage(message)
@@ -82,6 +92,7 @@ public class FermataChromeClient extends WebChromeClient {
 
 	@Override
 	public boolean onJsPrompt(WebView view, String url, String message, String defaultValue, JsPromptResult result) {
+		if (blockDialog(result, false)) return true;
 		Context ctx = view.getContext();
 		ActivityDelegate a = ActivityDelegate.get(ctx);
 		EditText text = a.createEditText(ctx);
@@ -96,6 +107,7 @@ public class FermataChromeClient extends WebChromeClient {
 
 	@Override
 	public boolean onJsBeforeUnload(WebView view, String url, String message, JsResult result) {
+		if (blockDialog(result, true)) return true;
 		return onJsConfirm(view, url, message, result);
 	}
 
