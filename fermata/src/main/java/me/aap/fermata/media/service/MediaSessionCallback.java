@@ -1606,6 +1606,10 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		session.setPlaybackState(sessionState(currentState));
 	}
 
+	public boolean isWebAudioActive() {
+		return webAudioPlaying;
+	}
+
 	private PlaybackStateCompat sessionState(PlaybackStateCompat state) {
 		if (!webAudioPlaying) return state;
 		int st = state.getState();
