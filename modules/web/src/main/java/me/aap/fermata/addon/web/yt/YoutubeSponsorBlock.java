@@ -23,6 +23,7 @@ import me.aap.utils.pref.PreferenceStore.Pref;
 
 final class YoutubeSponsorBlock {
 	private static final Pref<BooleanSupplier> ENABLED = Pref.b("YT_SPONSOR_BLOCK", false);
+	private static final Pref<BooleanSupplier> ANNOUNCE = Pref.b("YT_SB_ANNOUNCE", true);
 	private static final Category[] CATEGORIES = {
 			new Category("sponsor", Pref.b("YT_SB_SPONSOR", true), R.string.sponsorblock_cat_sponsor),
 			new Category("selfpromo", Pref.b("YT_SB_SELFPROMO", true), R.string.sponsorblock_cat_selfpromo),
@@ -34,7 +35,10 @@ final class YoutubeSponsorBlock {
 			new Category("music_offtopic", Pref.b("YT_SB_MUSIC_OFFTOPIC", true),
 					R.string.sponsorblock_cat_music_offtopic),
 			new Category("filler", Pref.b("YT_SB_FILLER", false), R.string.sponsorblock_cat_filler,
-					R.string.sponsorblock_cat_filler_sub)
+					R.string.sponsorblock_cat_filler_sub),
+			// Never skipped by itself: "go to the highlight" jumps to it
+			new Category("poi_highlight", Pref.b("YT_SB_HIGHLIGHT", true), R.string.sponsorblock_cat_highlight,
+					R.string.sponsorblock_cat_highlight_sub)
 	};
 	private static String script;
 
@@ -56,6 +60,14 @@ final class YoutubeSponsorBlock {
 			o.visibility = visibility.copy();
 		});
 
+		sponsorBlock.addBooleanPref(o -> {
+			o.store = ps;
+			o.pref = ANNOUNCE;
+			o.title = R.string.sponsorblock_announce;
+			o.subtitle = R.string.sponsorblock_announce_sub;
+			o.visibility = sponsorBlockVisibility(visibility, ps);
+		});
+
 		for (Category c : CATEGORIES) {
 			sponsorBlock.addBooleanPref(o -> {
 				o.store = ps;
@@ -68,16 +80,24 @@ final class YoutubeSponsorBlock {
 	}
 
 	static boolean isPreferenceChanged(List<Pref<?>> prefs) {
-		if (prefs.contains(ENABLED)) return true;
+		if (prefs.contains(ENABLED) || prefs.contains(ANNOUNCE)) return true;
 		for (Category c : CATEGORIES) {
 			if (prefs.contains(c.pref)) return true;
 		}
 		return false;
 	}
 
+	static boolean isEnabled(PreferenceStore ps) {
+		return ps.getBooleanPref(ENABLED);
+	}
+
+	static void setEnabled(PreferenceStore ps, boolean enabled) {
+		ps.applyBooleanPref(ENABLED, enabled);
+	}
+
 	static String getConfigJson(PreferenceStore ps) {
-		return "{\"enabled\":" + ps.getBooleanPref(ENABLED) + ",\"categories\":" +
-				getCategoriesJson(ps) + ",\"actionTypes\":[\"skip\"]}";
+		return "{\"enabled\":" + ps.getBooleanPref(ENABLED) + ",\"announce\":" + ps.getBooleanPref(ANNOUNCE) +
+				",\"categories\":" + getCategoriesJson(ps) + ",\"actionTypes\":[\"skip\",\"poi\"]}";
 	}
 
 	static String getScript(Context ctx, PreferenceStore ps) {

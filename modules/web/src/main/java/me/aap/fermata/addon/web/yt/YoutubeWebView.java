@@ -35,6 +35,7 @@ import me.aap.fermata.BuildConfig;
 import me.aap.fermata.addon.web.FermataChromeClient;
 import me.aap.fermata.addon.web.FermataJsInterface;
 import me.aap.fermata.addon.web.FermataWebView;
+import me.aap.fermata.addon.web.WebSpeech;
 import me.aap.fermata.addon.web.WebVoice;
 import me.aap.fermata.media.service.MediaSessionCallback;
 import me.aap.fermata.ui.activity.MainActivityDelegate;
@@ -786,6 +787,7 @@ public class YoutubeWebView extends FermataWebView {
 
 	void listenAndPlay() {
 		post(() -> {
+			WebSpeech.stop(); // or the microphone would hear it
 			MainActivityDelegate.get(getContext()).getMediaSessionCallback().reassertFocus();
 			voiceScript("if (window.__fermataVoice) { window.__fermataVoice.busy(true);" +
 					" window.__fermataVoice.msg('Listening...', 15000); }");
@@ -824,6 +826,14 @@ public class YoutubeWebView extends FermataWebView {
 	private static final Pattern NEXT_CMD = Pattern.compile("^next(?: video| one| song| track)?$");
 	private static final Pattern PREV_CMD = Pattern.compile("^(?:previous|last)(?: video| one| song| track)?$");
 	private static final Pattern HOME_CMD = Pattern.compile("^(?:go )?(?:youtube )?home(?: page)?$");
+	private static final Pattern SB_SKIP_CMD = Pattern.compile(
+			"^skip(?: the| this| that)?(?: sponsor| sponsors| sponsored part| segment| intro| outro| promo| part)$");
+	private static final Pattern SB_UNDO_CMD =
+			Pattern.compile("^(?:undo|cancel|reverse)(?: the| that| last)?(?: sponsor)? skip$");
+	private static final Pattern SB_HIGHLIGHT_CMD = Pattern.compile(
+			"^(?:go to|jump to|skip to|take me to|show me)(?: the)? (?:highlight|best part|good part|main part|point)$");
+	private static final Pattern SB_TOGGLE_CMD =
+			Pattern.compile("^(?:turn|switch) (on|off) sponsor ?block$|^(enable|disable) sponsor ?block$");
 
 	// Commands that only make sense on YouTube; the others are in WebVoice
 	private boolean youtubeCommand(String spoken) {
@@ -850,7 +860,37 @@ public class YoutubeWebView extends FermataWebView {
 			loadUrl("https://m.youtube.com/");
 			return true;
 		}
+		if (SB_SKIP_CMD.matcher(t).matches()) {
+			sponsorBlockAction("skipNow()", "Skipped", "There's nothing to skip right now");
+			return true;
+		}
+		if (SB_UNDO_CMD.matcher(t).matches()) {
+			sponsorBlockAction("undoSkip()", "Went back", "There's no skip to undo");
+			return true;
+		}
+		if (SB_HIGHLIGHT_CMD.matcher(t).matches()) {
+			sponsorBlockAction("goHighlight()", "Highlight", "This video has no highlight");
+			return true;
+		}
+
+		Matcher m = SB_TOGGLE_CMD.matcher(t);
+		if (m.matches()) {
+			boolean on = "on".equals(m.group(1)) || "enable".equals(m.group(2));
+			YoutubeSponsorBlock.setEnabled(getAddon().getPreferenceStore(), on);
+			voiceMessage(on ? "SponsorBlock is on" : "SponsorBlock is off");
+			return true;
+		}
 		return false;
+	}
+
+	/** Runs one of the SponsorBlock script's voice commands and tells what happened. */
+	private void sponsorBlockAction(String call, String done, String nothing) {
+		evaluateJavascript("(window.FermataSponsorBlock && window.FermataSponsorBlock." + call + ") || 'off'", r -> {
+			if (r == null) return;
+			if (r.contains("off")) voiceMessage("SponsorBlock is off. Say turn on SponsorBlock.");
+			else if (r.contains("none")) voiceMessage(nothing);
+			else voiceMessage(done);
+		});
 	}
 
 	void searchFor(String query) {
@@ -859,8 +899,10 @@ public class YoutubeWebView extends FermataWebView {
 	}
 
 	void playByTitle(String spoken) {
-		evaluateJavascript(VOICE_PLAY_JS.replace("__SPOKEN__", JSONObject.quote(spoken)),
-				r -> Log.d("Voice select: ", r));
+		evaluateJavascript(VOICE_PLAY_JS.replace("__SPOKEN__", JSONObject.quote(spoken)), r -> {
+			Log.d("Voice select: ", r);
+			if ((r != null) && r.contains("\\\"ok\\\":false")) WebVoice.speak(this, "I couldn't find a matching video");
+		});
 	}
 
 	void showLog(String text) {
@@ -881,6 +923,7 @@ public class YoutubeWebView extends FermataWebView {
 
 	private void voiceMessage(String text) {
 		voiceScript("if (window.__fermataVoice) window.__fermataVoice.msg(" + JSONObject.quote(text) + ");");
+		WebVoice.speak(this, text);
 	}
 
 	private void voiceScript(String script) {
