@@ -7,9 +7,17 @@ import static me.aap.fermata.addon.web.FermataJsInterface.JS_VOICE_CONTROL;
 import android.content.Context;
 import android.media.AudioManager;
 import android.net.Uri;
+import android.webkit.WebBackForwardList;
+import android.webkit.WebHistoryItem;
 
+import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
+import org.json.JSONTokener;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -58,6 +66,45 @@ public final class WebVoice {
 	private static final Pattern OPEN = Pattern.compile("^(?:open|go to|visit|navigate to|launch) (.+)$");
 	private static final Pattern CLICK = Pattern.compile("^(?:click|tap|press|select|choose|play)(?: on)? (.+)$");
 	private static final Pattern DOMAIN = Pattern.compile("^[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:/.*)?$");
+
+	// Reading aloud
+	private static final Pattern STOP_READING = Pattern.compile(
+			"^(?:(?:stop|cancel) (?:reading|talking|speaking)|be quiet|quiet|shut up)$");
+	private static final Pattern STOP_ANY = Pattern.compile("^(?:stop|cancel|enough)$");
+	private static final Pattern READ_HEADLINES = Pattern.compile(
+			"^(?:(?:read|list|tell me|what are)(?: me)?(?: (?:the|today's|these|all the))? " +
+					"(?:headlines|top stories|stories|titles|search results|results|news)" +
+					"(?: aloud| out loud| to me)?|what(?:'s| is) the (?:news|headlines))$");
+	private static final Pattern READ_TITLE = Pattern.compile(
+			"^(?:what(?:'s| is) (?:the )?(?:title|page title|video title|name of (?:this|the) (?:page|video|song))|" +
+					"what(?:'s| is) (?:this|that) (?:page|video|song|track|site)|what(?:'s| is) playing|" +
+					"what am i (?:watching|listening to|looking at)|(?:read|say)(?: me)? the title)" +
+					"(?: of this (?:page|video))?$");
+	private static final Pattern READ_PAGE = Pattern.compile(
+			"^(?:(?:read|speak)(?: me)?(?: this| the| that)?(?: page| article| story| text| content| post)?" +
+					"(?: aloud| out loud| to me)?|read it(?: aloud| out loud)?)$");
+
+	// Bookmarks and history
+	private static final Pattern BOOKMARK_ADD = Pattern.compile(
+			"^(?:(?:add|create|make|save) (?:a )?bookmark|bookmark(?: this)?(?: page| site| video| it)?|" +
+					"(?:add|save) (?:this|this page|this site|this video|it) (?:to|in) (?:my )?bookmarks)" +
+					"(?: (?:as|called|named) (.+))?$");
+	private static final Pattern BOOKMARK_REMOVE = Pattern.compile(
+			"^(?:(?:remove|delete) (?:this |the |my )?bookmark(?: for this page)?|" +
+					"(?:remove|delete) (?:this|this page|this site|this video|it) from (?:my )?bookmarks|" +
+					"(?:remove|delete) (?:the )?bookmark (?:called |named )?(.+))$");
+	private static final Pattern BOOKMARK_LIST = Pattern.compile(
+			"^(?:(?:read|list|show|open|what are)(?: me)?(?: all)?(?: my| the)? bookmarks|" +
+					"(?:what|which) bookmarks do i have|my bookmarks|bookmarks)(?: aloud| out loud)?$");
+	private static final Pattern BOOKMARK_OPEN = Pattern.compile(
+			"^(?:open|go to|visit|load) (?:my )?bookmark (?:called |named )?(.+)$");
+	private static final Pattern HISTORY_LIST = Pattern.compile(
+			"^(?:(?:read|list|show|open|what(?:'s| is| are))(?: me)?(?: my| the)?(?: recent| recently visited| last)? " +
+					"(?:history|pages|sites)|(?:my )?(?:browsing )?history|where have i been)(?: aloud| out loud)?$");
+	private static final Pattern HISTORY_GOTO = Pattern.compile(
+			"^(?:go back to|back to|return to|reopen|open from history) (?:the )?(.+)$");
+	private static final Pattern PREV_PAGE = Pattern.compile(
+			"^(?:(?:go )?(?:to )?(?:the )?previous page|(?:go )?back a page)$");
 
 	private WebVoice() {
 	}
@@ -309,7 +356,10 @@ public final class WebVoice {
 	public static void control(FermataWebView web) {
 		listen(web, text -> {
 			Log.d("Voice command: ", text);
-			if (!run(web, text, false)) say(web, "Didn't understand: " + text);
+			if (!run(web, text, false)) {
+				show(web, "Didn't understand: " + text, 4000);
+				speak(web, "Sorry, I didn't understand");
+			}
 		});
 	}
 
@@ -326,7 +376,8 @@ public final class WebVoice {
 		web.post(() -> {
 			MainActivityDelegate a = MainActivityDelegate.get(web.getContext());
 			a.getMediaSessionCallback().reassertFocus();
-			say(web, "Listening...", 15000);
+			WebSpeech.stop(); // or the microphone would hear it
+			show(web, "Listening...", 15000);
 			busy(web, true);
 			a.startSpeechRecognizer(null, false).main().onCompletion((q, err) -> {
 				busy(web, false);
@@ -347,6 +398,12 @@ public final class WebVoice {
 	}
 
 	private static void say(FermataWebView web, String text, int ms) {
+		show(web, text, ms);
+		speak(web, text);
+	}
+
+	/** Shows the message on the page, without saying it. */
+	private static void show(FermataWebView web, String text, int ms) {
 		web.evaluateJavascript("window.__fermataDict && window.__fermataDict.msg(" + JSONObject.quote(text) +
 				", " + ms + ");", null);
 	}
@@ -377,6 +434,52 @@ public final class WebVoice {
 		String t = clean(spoken);
 		if (t.isEmpty()) return false;
 		Matcher m;
+
+		if (STOP_READING.matcher(t).matches() || (STOP_ANY.matcher(t).matches() && WebSpeech.isSpeaking())) {
+			WebSpeech.stop();
+			return true;
+		}
+		if (READ_HEADLINES.matcher(t).matches()) {
+			readHeadlines(web, youtube);
+			return true;
+		}
+		if (READ_TITLE.matcher(t).matches()) {
+			readTitle(web);
+			return true;
+		}
+		if (READ_PAGE.matcher(t).matches()) {
+			readPage(web);
+			return true;
+		}
+		if ((m = BOOKMARK_ADD.matcher(t)).matches()) {
+			addBookmark(web, m.group(1));
+			return true;
+		}
+		if ((m = BOOKMARK_REMOVE.matcher(t)).matches()) {
+			removeBookmark(web, m.group(1));
+			return true;
+		}
+		if (BOOKMARK_LIST.matcher(t).matches()) {
+			listBookmarks(web);
+			return true;
+		}
+		if ((m = BOOKMARK_OPEN.matcher(t)).matches()) {
+			openBookmark(web, m.group(1).trim());
+			return true;
+		}
+		if (HISTORY_LIST.matcher(t).matches()) {
+			listHistory(web);
+			return true;
+		}
+		if (PREV_PAGE.matcher(t).matches()) {
+			if (web.canGoBack()) web.goBack();
+			else say(web, "Nothing to go back to");
+			return true;
+		}
+		if ((m = HISTORY_GOTO.matcher(t)).matches()) {
+			goToHistory(web, m.group(1).trim());
+			return true;
+		}
 
 		if (PAUSE.matcher(t).matches()) {
 			media(web, "v.pause();", "Paused");
@@ -483,7 +586,7 @@ public final class WebVoice {
 		n = Math.min(n, 3600);
 		int delta = dir * n;
 		media(web, "var t = v.currentTime + (" + delta + "); var max = isFinite(v.duration) ? v.duration : t;" +
-				" v.currentTime = Math.max(0, Math.min(max, t));", ((dir > 0) ? "Forward " : "Back ") + n + " s");
+				" v.currentTime = Math.max(0, Math.min(max, t));", ((dir > 0) ? "Forward " : "Back ") + n + " seconds");
 		return true;
 	}
 
@@ -611,5 +714,319 @@ public final class WebVoice {
 				say(web, "Couldn't find \"" + words + "\"");
 			}
 		});
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Spoken feedback and reading aloud
+	// ---------------------------------------------------------------------------------------------
+
+	/** Says the text, if the spoken feedback is turned on. */
+	public static void speak(FermataWebView web, String text) {
+		WebBrowserAddon a = web.getAddon();
+		if ((a != null) && a.isVoiceFeedback()) WebSpeech.speak(web.getContext(), text);
+	}
+
+	/** Reads the text out, whatever the spoken feedback setting is: the person asked for it. */
+	private static void readAloud(FermataWebView web, String text) {
+		WebSpeech.speak(web.getContext(), text);
+	}
+
+	/** The value that evaluateJavascript() gives for a string result, or null. */
+	private static String jsString(String r) {
+		if ((r == null) || "null".equals(r)) return null;
+		try {
+			Object o = new JSONTokener(r).nextValue();
+			return (o instanceof String) ? (String) o : null;
+		} catch (JSONException ex) {
+			return null;
+		}
+	}
+
+	private static final String READ_TITLE_JS = """
+			(function () {
+			  var m = document.querySelector('meta[property="og:title"]');
+			  var t = (m && m.content) || document.title || '';
+			  return t.replace(/\\s*[-|]\\s*YouTube$/, '').trim();
+			})()""";
+
+	private static final String READ_PAGE_JS = """
+			(function () {
+			  var best = null, bl = 0, c = document.querySelectorAll('article, main, [role="main"]');
+			  for (var i = 0; i < c.length; i++) {
+			    var l = (c[i].textContent || '').length;
+			    if (l > bl) { bl = l; best = c[i]; }
+			  }
+			  var root = (best && bl > 400) ? best : document.body;
+			  if (!root) return '';
+			  var copy = root.cloneNode(true);
+			  var junk = copy.querySelectorAll('script,style,noscript,nav,header,footer,aside,form,button,iframe,svg,' +
+			    '[role="navigation"],[aria-hidden="true"]');
+			  for (var j = 0; j < junk.length; j++) junk[j].remove();
+			  var text = (copy.textContent || '').replace(/\\s+/g, ' ').trim();
+			  var m = document.querySelector('meta[property="og:title"]');
+			  var title = ((m && m.content) || document.title || '').trim();
+			  return JSON.stringify({title: title, text: text.substring(0, 8000)});
+			})()""";
+
+	private static final String HEADLINES_JS = """
+			(function (youtube) {
+			  var out = [], seen = Object.create(null);
+			  function add(t) {
+			    t = String(t || '').replace(/\\s+/g, ' ').trim();
+			    if (t.length < 4 || t.length > 160) return;
+			    var k = t.toLowerCase();
+			    if (seen[k]) return;
+			    seen[k] = 1;
+			    out.push(t);
+			  }
+			  function visible(e) {
+			    return e.getClientRects().length > 0 && e.getBoundingClientRect().bottom > 0;
+			  }
+			  var h = document.querySelectorAll('h1,h2,h3,[role="heading"]');
+			  for (var i = 0; i < h.length && out.length < 10; i++) {
+			    if (visible(h[i])) add(h[i].textContent);
+			  }
+			  if (youtube && out.length < 3) {
+			    out = [];
+			    seen = Object.create(null);
+			    var a = document.querySelectorAll('a[href*="/watch?"]');
+			    for (var j = 0; j < a.length && out.length < 8; j++) {
+			      if (!visible(a[j])) continue;
+			      var l = a[j].getAttribute('aria-label') || a[j].getAttribute('title') || '';
+			      add(l.split(/ - \\d+ (?:seconds?|minutes?|hours?)/)[0]);
+			    }
+			  }
+			  return JSON.stringify(out.slice(0, 10));
+			})(__YOUTUBE__)""";
+
+	private static void readTitle(FermataWebView web) {
+		web.evaluateJavascript(READ_TITLE_JS, r -> {
+			String t = jsString(r);
+			if ((t == null) || t.isBlank()) say(web, "There's no title");
+			else say(web, t, 6000);
+		});
+	}
+
+	private static void readPage(FermataWebView web) {
+		web.evaluateJavascript(READ_PAGE_JS, r -> {
+			String s = jsString(r);
+			if (s == null) {
+				say(web, "There's nothing to read");
+				return;
+			}
+
+			try {
+				JSONObject o = new JSONObject(s);
+				String title = o.optString("title");
+				String text = o.optString("text");
+				if (text.length() < 40) {
+					say(web, "There's nothing to read on this page");
+					return;
+				}
+				show(web, "Reading... say \"stop reading\" to cancel", 5000);
+				readAloud(web, (title.isEmpty() ? "" : title + ". ") + text);
+			} catch (JSONException ex) {
+				Log.e(ex, "Failed to read the page");
+				say(web, "Couldn't read this page");
+			}
+		});
+	}
+
+	private static void readHeadlines(FermataWebView web, boolean youtube) {
+		web.evaluateJavascript(HEADLINES_JS.replace("__YOUTUBE__", String.valueOf(youtube)), r -> {
+			String s = jsString(r);
+
+			try {
+				JSONArray a = (s == null) ? null : new JSONArray(s);
+				if ((a == null) || (a.length() == 0)) {
+					say(web, "I couldn't find any headlines");
+					return;
+				}
+
+				StringBuilder sb = new StringBuilder();
+				for (int i = 0; i < a.length(); i++) {
+					sb.append(i + 1).append(": ").append(a.optString(i)).append(". ");
+				}
+				show(web, "Reading " + a.length() + " headlines", 4000);
+				readAloud(web, sb.toString());
+			} catch (JSONException ex) {
+				Log.e(ex, "Failed to read the headlines");
+				say(web, "Couldn't read the headlines");
+			}
+		});
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Bookmarks and history
+	// ---------------------------------------------------------------------------------------------
+
+	private static String pageName(FermataWebView web) {
+		String t = web.getTitle();
+		if (t != null) t = t.replaceAll("\\s*[-|]\\s*YouTube$", "").trim();
+
+		if ((t == null) || t.isEmpty()) {
+			String u = web.getUrl();
+			t = (u == null) ? null : Uri.parse(u).getHost();
+		}
+
+		return (t == null) ? "" : t;
+	}
+
+	private static String findBookmark(Map<String, String> bookmarks, String arg) {
+		String q = arg.toLowerCase(Locale.ROOT);
+
+		for (Map.Entry<String, String> e : bookmarks.entrySet()) {
+			String name = e.getValue();
+			if ((name != null) && name.trim().equalsIgnoreCase(arg)) return e.getKey();
+		}
+		for (Map.Entry<String, String> e : bookmarks.entrySet()) {
+			String name = e.getValue();
+			if ((name != null) && !name.isBlank() && name.toLowerCase(Locale.ROOT).contains(q)) return e.getKey();
+		}
+		return null;
+	}
+
+	private static void addBookmark(FermataWebView web, String name) {
+		WebBrowserAddon a = web.getAddon();
+		String url = web.getUrl();
+
+		if ((a == null) || (url == null) || url.isEmpty()) {
+			say(web, "There's nothing to bookmark");
+			return;
+		}
+
+		String existing = a.getBookmarks().get(url);
+		if (existing != null) {
+			say(web, "Already bookmarked as " + existing);
+			return;
+		}
+
+		String n = ((name == null) || name.isBlank()) ? pageName(web) : name.trim();
+		if (n.isEmpty()) n = url;
+		a.addBookmark(n, url);
+		say(web, "Bookmarked " + n);
+	}
+
+	private static void removeBookmark(FermataWebView web, String name) {
+		WebBrowserAddon a = web.getAddon();
+		if (a == null) return;
+
+		Map<String, String> bookmarks = a.getBookmarks();
+		boolean current = (name == null) || name.isBlank();
+		String url = null;
+
+		if (current) {
+			String cur = web.getUrl();
+			if ((cur != null) && bookmarks.containsKey(cur)) url = cur;
+		} else {
+			url = findBookmark(bookmarks, name.trim());
+		}
+
+		if (url == null) {
+			say(web, current ? "This page isn't bookmarked" : "I couldn't find a bookmark called " + name.trim());
+			return;
+		}
+
+		String removed = bookmarks.get(url);
+		a.removeBookmark(url);
+		say(web, "Removed the bookmark " + removed);
+	}
+
+	private static void openBookmark(FermataWebView web, String name) {
+		WebBrowserAddon a = web.getAddon();
+		Map<String, String> bookmarks = (a == null) ? Collections.emptyMap() : a.getBookmarks();
+		String url = findBookmark(bookmarks, name);
+
+		if (url == null) {
+			say(web, "I couldn't find a bookmark called " + name);
+			return;
+		}
+
+		say(web, "Opening " + bookmarks.get(url), 2500);
+		web.loadUrl(url);
+	}
+
+	private static void listBookmarks(FermataWebView web) {
+		WebBrowserAddon a = web.getAddon();
+		Map<String, String> bookmarks = (a == null) ? Collections.emptyMap() : a.getBookmarks();
+		List<String> names = new ArrayList<>();
+
+		for (String n : bookmarks.values()) {
+			if ((n != null) && !n.isBlank()) names.add(n.trim());
+		}
+
+		if (names.isEmpty()) {
+			say(web, "You have no bookmarks. Say bookmark this page to add one.");
+			return;
+		}
+
+		int max = 8;
+		String shown = String.join(", ", names.subList(0, Math.min(max, names.size())));
+		String more = (names.size() > max) ? ", and " + (names.size() - max) + " more" : "";
+		say(web, "Bookmarks: " + shown + more + ". Say open bookmark, then a name.", 10000);
+	}
+
+	private static String historyTitle(WebHistoryItem item) {
+		if (item == null) return "";
+		String t = item.getTitle();
+
+		if ((t == null) || t.isBlank()) {
+			String u = item.getUrl();
+			t = (u == null) ? null : Uri.parse(u).getHost();
+		}
+
+		return (t == null) ? "" : t.trim();
+	}
+
+	private static void listHistory(FermataWebView web) {
+		WebBackForwardList h = web.copyBackForwardList();
+		List<String> titles = new ArrayList<>();
+
+		for (int i = h.getCurrentIndex() - 1; (i >= 0) && (titles.size() < 5); i--) {
+			String t = historyTitle(h.getItemAtIndex(i));
+			if (!t.isEmpty()) titles.add(t);
+		}
+
+		if (titles.isEmpty()) {
+			say(web, "There are no earlier pages");
+			return;
+		}
+
+		StringBuilder sb = new StringBuilder("Recent pages: ");
+		for (int i = 0; i < titles.size(); i++) {
+			sb.append(i + 1).append(": ").append(titles.get(i)).append(". ");
+		}
+		sb.append("Say go back to, then a name.");
+		say(web, sb.toString(), 10000);
+	}
+
+	private static void goToHistory(FermataWebView web, String arg) {
+		WebBackForwardList h = web.copyBackForwardList();
+		int cur = h.getCurrentIndex();
+		String[] words = arg.toLowerCase(Locale.ROOT).split(" ");
+
+		for (int i = cur - 1; i >= 0; i--) {
+			WebHistoryItem item = h.getItemAtIndex(i);
+			if (item == null) continue;
+
+			String url = item.getUrl();
+			String hay = (historyTitle(item) + " " + ((url == null) ? "" : url)).toLowerCase(Locale.ROOT);
+			boolean all = true;
+
+			for (String w : words) {
+				if (!w.isEmpty() && !hay.contains(w)) {
+					all = false;
+					break;
+				}
+			}
+
+			if (all) {
+				say(web, "Going back to " + historyTitle(item), 2500);
+				web.goBackOrForward(i - cur);
+				return;
+			}
+		}
+
+		say(web, "I couldn't find " + arg + " in your history");
 	}
 }

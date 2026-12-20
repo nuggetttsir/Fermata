@@ -54,6 +54,7 @@ public class WebBrowserAddon implements FermataFragmentAddon, SharedPreferenceSt
 	private static final Pref<BooleanSupplier> DESKTOP_VERSION = Pref.b("DESKTOP_VERSION", false);
 	private static final Pref<BooleanSupplier> AD_BLOCK = Pref.b("AD_BLOCK", true);
 	private static final Pref<BooleanSupplier> WEB_OPEN_ON_START = Pref.b("WEB_OPEN_ON_START", false);
+	private static final Pref<BooleanSupplier> VOICE_FEEDBACK = Pref.b("VOICE_FEEDBACK", true);
 	private static final Pref<Supplier<String[]>> BOOKMARKS = Pref.sa("BOOKMARKS");
 	private final SharedPreferences prefs;
 	private boolean ignorePrefChange;
@@ -94,6 +95,13 @@ public class WebBrowserAddon implements FermataFragmentAddon, SharedPreferenceSt
 			o.visibility = visibility;
 			o.formatSubtitle = true;
 			o.values = new int[]{R.string.force_dark_disabled, R.string.force_dark_enabled, R.string.force_dark_auto};
+		});
+		set.addBooleanPref(o -> {
+			o.store = getPreferenceStore();
+			o.pref = VOICE_FEEDBACK;
+			o.title = R.string.voice_feedback;
+			o.subtitle = R.string.voice_feedback_sub;
+			o.visibility = visibility;
 		});
 
 		if (getClass() == WebBrowserAddon.class) {
@@ -204,6 +212,11 @@ public class WebBrowserAddon implements FermataFragmentAddon, SharedPreferenceSt
 
 	public boolean isAutoDark() {
 		return getPreferenceStore().getIntPref(getForceDarkPref()) == 2;
+	}
+
+	/** Whether the result of a voice command is spoken. */
+	public boolean isVoiceFeedback() {
+		return getPreferenceStore().getBooleanPref(VOICE_FEEDBACK);
 	}
 
 	public Pref<BooleanSupplier> getAdBlockPref() {
