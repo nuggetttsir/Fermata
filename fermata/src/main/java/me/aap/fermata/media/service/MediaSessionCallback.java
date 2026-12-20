@@ -176,6 +176,8 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	private boolean keepSessionActive;
 	// A video/audio is playing in the web browser tab, which isn't a Fermata engine
 	private boolean webAudioPlaying;
+	// Session metadata made up while the browser tab plays and there's no Fermata item
+	private boolean webPlaceholder;
 	private AudioFocusRequestCompat holdFocusReq;
 	private boolean focusHeld;
 
@@ -1411,6 +1413,8 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		ev("item " + ((metadata == null) ? "cleared" : "set"));
 		this.metadata = metadata;
 		session.setMetadata(metadata);
+		webPlaceholder = false;
+		updateWebPlaceholder();
 	}
 
 	@Override
@@ -1603,7 +1607,26 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		webAudioPlaying = playing;
 		ev("web audio " + (playing ? "playing" : "stopped"));
 		if (playing && !session.isActive()) setSessionActive(true);
+		updateWebPlaceholder();
 		session.setPlaybackState(sessionState(currentState));
+	}
+
+	/**
+	 * The car only treats a session as a playing media source, e.g. for its volume control, when it
+	 * has something to show. With no Fermata item, give it a made-up one while the browser plays.
+	 */
+	private void updateWebPlaceholder() {
+		if (metadata != null) {
+			webPlaceholder = false;
+		} else if (webAudioPlaying && !webPlaceholder) {
+			webPlaceholder = true;
+			session.setMetadata(new MediaMetadataCompat.Builder()
+					.putString(MediaMetadataCompat.METADATA_KEY_TITLE, "Web browser")
+					.putString(METADATA_KEY_DISPLAY_TITLE, "Web browser").build());
+		} else if (!webAudioPlaying && webPlaceholder) {
+			webPlaceholder = false;
+			session.setMetadata(null);
+		}
 	}
 
 	public boolean isWebAudioActive() {
