@@ -53,6 +53,8 @@
     <string name="sponsorblock_cat_highlight_sub">Not skipped automatically; lets you jump to the highlight.</string>
     <string name="sponsorblock_announce">Announce skipped segments</string>
     <string name="sponsorblock_announce_sub">Show a notice when a segment is skipped.</string>
+    <string name="sponsorblock_markers">Show segment markers</string>
+    <string name="sponsorblock_markers_sub">Mark the segments on the bottom edge of the video player.</string>
     <string name="voice_feedback">Voice feedback</string>
     <string name="voice_feedback_sub">Speak confirmations aloud for voice commands in the web browser.</string>
     <string name="youtube_pause_on_leave">Pause when leaving the screen</string>
