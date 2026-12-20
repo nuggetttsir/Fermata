@@ -9,6 +9,7 @@ import static androidx.webkit.WebViewFeature.ALGORITHMIC_DARKENING;
 import static androidx.webkit.WebViewFeature.FORCE_DARK;
 import static androidx.webkit.WebViewFeature.FORCE_DARK_STRATEGY;
 import static java.util.Objects.requireNonNull;
+import static me.aap.fermata.media.pref.MediaPrefs.MEDIA_ENG_YT;
 import static me.aap.fermata.addon.web.FermataJsInterface.JS_EDIT;
 import static me.aap.fermata.addon.web.FermataJsInterface.JS_EVENT;
 
@@ -38,14 +39,19 @@ import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import me.aap.fermata.BuildConfig;
+import me.aap.fermata.media.engine.MediaEngine;
+import me.aap.fermata.media.service.MediaSessionCallback;
 import me.aap.fermata.ui.activity.FermataActivity;
 import me.aap.fermata.ui.activity.MainActivityDelegate;
 import me.aap.fermata.ui.activity.MainActivityListener;
@@ -64,6 +70,9 @@ import me.aap.utils.ui.view.ToolBarView;
 public class FermataWebView extends WebView
 		implements TextChangedListener, TextView.OnEditorActionListener, PreferenceStore.Listener,
 		MainActivityListener {
+	// The web browser tabs (not YouTube), to pause their audio when YouTube starts playing
+	private static final Set<FermataWebView> browsers =
+			Collections.newSetFromMap(new WeakHashMap<>());
 	private final boolean isCar;
 	private WebBrowserAddon addon;
 	private FermataWebClient webClient;
@@ -116,6 +125,9 @@ public class FermataWebView extends WebView
 		addJavascriptInterface(createJsInterface(), FermataJsInterface.NAME);
 		if (webClient.adBlockSupported) addJavascriptInterface(new AdBlockJs(this), "FermataAdBlock");
 		if (isPlainBrowser()) {
+			synchronized (browsers) {
+				browsers.add(this);
+			}
 			addJavascriptInterface(new WebAudioJs(this), WebAudioScript.JS_INTERFACE);
 			if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
 				webAudioScript = WebViewCompat.addDocumentStartJavaScript(this, WebAudioScript.SCRIPT,
@@ -162,7 +174,50 @@ public class FermataWebView extends WebView
 
 	private void reportWebAudio() {
 		boolean playing = audioFrames.containsValue(1);
-		getActivity().onSuccess(a -> a.getMediaSessionCallback().setWebAudioPlaying(playing));
+		getActivity().onSuccess(a -> {
+			MediaSessionCallback cb = a.getMediaSessionCallback();
+			// A page that had to give way to YouTube isn't playing any more, don't report it as playing
+			if (playing && yieldToYoutube(cb)) return;
+			cb.setWebAudioPlaying(playing, FermataWebView::pauseWebAudio);
+		});
+	}
+
+	/**
+	 * The web browser tab and YouTube must not play at the same time: only one of them can own the
+	 * audio (and so the volume control). The one that started last wins, unless the page in the
+	 * browser tab started by itself while the tab isn't shown: the YouTube video that the user is
+	 * watching keeps the audio then.
+	 *
+	 * @return true if this page was paused in favour of YouTube
+	 */
+	private boolean yieldToYoutube(MediaSessionCallback cb) {
+		MediaEngine eng = cb.getEngine();
+		if ((eng == null) || (eng.getId() != MEDIA_ENG_YT) || !cb.isPlaying()) return false;
+
+		if (isShown()) {
+			// The user started this page: it takes the audio over from YouTube
+			cb.onPause();
+			return false;
+		}
+
+		pauseAudio();
+		return true;
+	}
+
+	/** Pauses the audio/video playing in the web browser tabs, e.g. when YouTube starts playing. */
+	public static void pauseWebAudio() {
+		List<FermataWebView> views;
+		synchronized (browsers) {
+			views = new ArrayList<>(browsers);
+		}
+		for (FermataWebView v : views) v.pauseAudio();
+	}
+
+	private void pauseAudio() {
+		post(() -> {
+			if (!audioFrames.containsValue(1)) return;
+			evaluateJavascript("if (window.__fermataPauseAudio) window.__fermataPauseAudio();", null);
+		});
 	}
 
 	/** A new page is being loaded: whatever the previous one played is gone. */

@@ -1,8 +1,9 @@
 package me.aap.fermata.addon.web;
 
 /**
- * Script injected into the pages of the web browser tab (not YouTube). It only reports whether a
- * page is playing audio/video, so that Fermata can tell the system (the car) that it is playing.
+ * Script injected into the pages of the web browser tab (not YouTube). It reports whether a page is
+ * playing audio/video, so that Fermata can tell the system (the car) that it is playing, and it can
+ * pause that playback, so that the browser tab and YouTube never play at the same time.
  */
 final class WebAudioScript {
 	static final String JS_INTERFACE = "FermataWebAudio";
@@ -37,6 +38,26 @@ final class WebAudioScript {
 			    }
 			    report();
 			  }
+			  // Pauses everything this page (and its frames) plays: the app asks for it when something else,
+			  // e.g. YouTube, takes over the audio
+			  var PAUSE_MSG = '__fermata_pause_audio__';
+			  function pauseAll() {
+			    var list = active.slice();
+			    var all = document.querySelectorAll('video,audio');
+			    for (var i = 0; i < all.length; i++) if (list.indexOf(all[i]) < 0) list.push(all[i]);
+			    for (var j = 0; j < list.length; j++) {
+			      try { if (!list[j].paused) list[j].pause(); } catch (e) {}
+			    }
+			    var frames = document.querySelectorAll('iframe');
+			    for (var k = 0; k < frames.length; k++) {
+			      try { frames[k].contentWindow.postMessage(PAUSE_MSG, '*'); } catch (e) {}
+			    }
+			  }
+			  window.__fermataPauseAudio = pauseAll;
+			  // Only the parent frame (or the page itself) may ask a frame to pause
+			  window.addEventListener('message', function(e) {
+			    if ((e.data === PAUSE_MSG) && ((e.source === window.parent) || (e.source === window))) pauseAll();
+			  });
 			  ['playing', 'pause', 'ended', 'emptied', 'volumechange'].forEach(function(t) {
 			    document.addEventListener(t, onEvent, true);
 			  });
