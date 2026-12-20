@@ -270,6 +270,13 @@ public class FermataChromeClient extends WebChromeClient {
 		return req;
 	}
 
+	/** Gives up a full screen request that the page didn't answer. */
+	public void cancelFullScreenRequest() {
+		Promise<Void> req = fullScreenReq;
+		fullScreenReq = null;
+		if (req != null) req.cancel();
+	}
+
 	/**
 	 * The user has asked to leave the full screen (voice, back, button). The player must not put it
 	 * back by itself (e.g. when the video is resumed after the voice command) on the same page.

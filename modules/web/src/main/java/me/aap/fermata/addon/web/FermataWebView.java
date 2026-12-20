@@ -4,6 +4,7 @@ import static android.content.res.Configuration.UI_MODE_NIGHT_MASK;
 import static android.content.res.Configuration.UI_MODE_NIGHT_YES;
 import static android.os.Build.VERSION;
 import static android.os.Build.VERSION_CODES;
+import static android.view.MotionEvent.ACTION_DOWN;
 import static android.view.MotionEvent.ACTION_UP;
 import static androidx.webkit.WebViewFeature.ALGORITHMIC_DARKENING;
 import static androidx.webkit.WebViewFeature.FORCE_DARK;
@@ -502,8 +503,71 @@ public class FermataWebView extends WebView
 				})()""", null);
 	}
 
+	/**
+	 * The web browser tab: a page may only go full screen as a result of a tap, but here it's a button or
+	 * a voice command. So a transparent layer is put over the page, the tap on it is sent to the page
+	 * (it's a real touch, so the page accepts it as the user's) and the click on the layer starts the
+	 * full screen of the video, or of the whole page if there is no video.
+	 */
+	private static final String FULLSCREEN_JS = """
+			(function () {
+			  var all = document.querySelectorAll('video'), v = null, best = -1;
+			  for (var i = 0; i < all.length; i++) {
+			    var r = all[i].getBoundingClientRect();
+			    var s = (all[i].paused ? 0 : 1e9) + r.width * r.height;
+			    if (s > best) { best = s; v = all[i]; }
+			  }
+			  var target = v || document.documentElement;
+			  var old = document.getElementById('__fermataFsTap');
+			  if (old) old.remove();
+			  var o = document.createElement('div');
+			  o.id = '__fermataFsTap';
+			  o.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;' +
+			    'z-index:2147483647;background:transparent;';
+			  o.addEventListener('click', function (e) {
+			    e.preventDefault();
+			    e.stopPropagation();
+			    o.remove();
+			    var f = target.requestFullscreen || target.webkitRequestFullscreen;
+			    if (!f) return;
+			    try {
+			      var p = f.call(target);
+			      if (p && p.catch) p.catch(function () {});
+			    } catch (err) {}
+			  }, true);
+			  (document.body || document.documentElement).appendChild(o);
+			  setTimeout(function () { o.remove(); }, 3000);
+			})();
+			""";
+
 	protected boolean requestFullScreen() {
-		return false;
+		if (!isPlainBrowser()) return false;
+		evaluateJavascript(FULLSCREEN_JS, null);
+		postDelayed(this::tapForFullScreen, 200); // let the layer appear
+		postDelayed(() -> {
+			FermataChromeClient c = getWebChromeClient();
+			if ((c == null) || c.isFullScreen()) return;
+			c.cancelFullScreenRequest();
+			WebVoice.say(this, "Couldn't enter full screen");
+		}, 2500);
+		return true;
+	}
+
+	private void tapForFullScreen() {
+		float x = getWidth() / 2f;
+		float y = getHeight() / 2f;
+		long t = SystemClock.uptimeMillis();
+		MotionEvent down = MotionEvent.obtain(t, t, ACTION_DOWN, x, y, 0);
+		down.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+		dispatchTouchEvent(down);
+		down.recycle();
+		postDelayed(() -> {
+			long t2 = SystemClock.uptimeMillis();
+			MotionEvent up = MotionEvent.obtain(t2, t2, ACTION_UP, x, y, 0);
+			up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+			dispatchTouchEvent(up);
+			up.recycle();
+		}, 60);
 	}
 
 	@SuppressLint("ClickableViewAccessibility")

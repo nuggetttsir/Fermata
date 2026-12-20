@@ -751,15 +751,13 @@ public final class WebVoice {
 	}
 
 	private static void fullScreen(FermataWebView web, boolean youtube) {
-		if (youtube) {
-			FermataChromeClient c = web.getWebChromeClient();
-			if ((c != null) && c.canEnterFullScreen()) c.enterFullScreen();
-			else say(web, "Start a video first");
-		} else {
-			// The page may refuse it, as it isn't a tap
-			media(web, "var f = v.requestFullscreen || v.webkitRequestFullscreen;" +
-					" if (f) { var p = f.call(v); if (p && p.catch) p.catch(function () {}); }", "Full screen");
-		}
+		FermataChromeClient c = web.getWebChromeClient();
+		if ((c != null) && c.isFullScreen()) return;
+
+		// The same way as the full screen button: the browser tab starts the full screen of its video (or
+		// of the page) by itself, see FermataWebView.requestFullScreen()
+		if ((c != null) && c.canEnterFullScreen()) c.enterFullScreen();
+		else say(web, youtube ? "Start a video first" : "Full screen isn't available");
 	}
 
 	private static void open(FermataWebView web, String arg) {
