@@ -46,6 +46,8 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 	private static final Pref<BooleanSupplier> YT_OPEN_ON_START = Pref.b("YT_OPEN_ON_START", false);
 	private static final Pref<BooleanSupplier> YT_AUTO_HIGHEST_QUALITY =
 			Pref.b("YT_AUTO_HIGHEST_QUALITY", false);
+	// The tallest video (in pixels of height) on mobile data, 0 for no limit
+	private static final Pref<IntSupplier> YT_DATA_SAVER = Pref.i("YT_DATA_SAVER", 0);
 	private static final Pref<BooleanSupplier> YT_SKIP_ADD = AUTO ? Pref.b("YT_SKIP_ADD", true) : null;
 	private static final Pref<BooleanSupplier> YT_RESUME_LAST = Pref.b("YT_RESUME_LAST", true);
 	private static final Pref<Supplier<String>> YT_LAST_VIDEO_URL = Pref.s("YT_LAST_VIDEO_URL", (String) null);
@@ -136,6 +138,17 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 			o.title = R.string.auto_highest_video_quality;
 			o.visibility = visibility;
 		});
+		set.addListPref(o -> {
+			o.store = getPreferenceStore();
+			o.pref = YT_DATA_SAVER;
+			o.title = R.string.yt_data_saver;
+			o.subtitle = me.aap.fermata.R.string.string_format;
+			o.formatSubtitle = true;
+			o.values = new int[]{R.string.yt_data_saver_off, R.string.yt_data_saver_360,
+					R.string.yt_data_saver_480, R.string.yt_data_saver_720};
+			o.valuesMap = new int[]{0, 360, 480, 720};
+			o.visibility = visibility;
+		});
 		set.addBooleanPref(o -> {
 			o.store = getPreferenceStore();
 			o.pref = YT_PLAYER_CONTROLS;
@@ -220,6 +233,14 @@ public class YoutubeAddon extends WebBrowserAddon implements PreferenceStore.Lis
 
 	boolean autoHighestQuality() {
 		return getPreferenceStore().getBooleanPref(YT_AUTO_HIGHEST_QUALITY);
+	}
+
+	int dataSaverMax() {
+		return getPreferenceStore().getIntPref(YT_DATA_SAVER);
+	}
+
+	boolean dataSaverChanged(List<Pref<?>> prefs) {
+		return prefs.contains(YT_DATA_SAVER);
 	}
 
 	boolean youtubePlayerControls() {

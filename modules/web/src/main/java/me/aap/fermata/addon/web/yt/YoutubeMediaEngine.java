@@ -91,7 +91,7 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 
 		if (url.startsWith("blob:")) url = url.substring(5);
 		current = new Current(url);
-		if (!web.getAddon().autoHighestQuality()) {
+		if (!web.wantsQualityControl()) {
 			qualityUrl = null;
 		} else if (!url.isEmpty() && !url.equals(qualityUrl)) {
 			qualityUrl = url;

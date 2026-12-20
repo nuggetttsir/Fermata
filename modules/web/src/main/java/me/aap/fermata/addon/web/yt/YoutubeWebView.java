@@ -13,6 +13,7 @@ import static me.aap.fermata.addon.web.yt.YoutubeJsInterface.JS_LOG;
 import static me.aap.fermata.addon.web.yt.YoutubeJsInterface.JS_VOICE;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.support.v4.media.session.PlaybackStateCompat;
@@ -34,6 +35,7 @@ import me.aap.fermata.BuildConfig;
 import me.aap.fermata.addon.web.FermataChromeClient;
 import me.aap.fermata.addon.web.FermataJsInterface;
 import me.aap.fermata.addon.web.FermataWebView;
+import me.aap.fermata.addon.web.WebVoice;
 import me.aap.fermata.media.service.MediaSessionCallback;
 import me.aap.fermata.ui.activity.MainActivityDelegate;
 import me.aap.utils.async.FutureSupplier;
@@ -95,8 +97,8 @@ public class YoutubeWebView extends FermataWebView {
 	public void onPreferenceChanged(PreferenceStore store, List<PreferenceStore.Pref<?>> prefs) {
 		super.onPreferenceChanged(store, prefs);
 
-		if (getAddon().autoHighestQualityChanged(prefs)) {
-			if (getAddon().autoHighestQuality()) setHighestVideoQuality();
+		if (getAddon().autoHighestQualityChanged(prefs) || getAddon().dataSaverChanged(prefs)) {
+			if (wantsQualityControl()) setHighestVideoQuality();
 			else clearHighestVideoQuality();
 		}
 
@@ -216,6 +218,7 @@ public class YoutubeWebView extends FermataWebView {
 		injectSponsorBlock();
 		addFocusHighlight();
 		injectVoiceButton();
+		WebVoice.injectDictation(this);
 		CookieManager.getInstance().flush();
 	}
 
@@ -464,12 +467,36 @@ public class YoutubeWebView extends FermataWebView {
 				"setVideoQuality(" + idx + ", 0, true);");
 	}
 
+	// On a metered network, e.g. mobile data
+	private boolean onMobileData() {
+		try {
+			ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+			return (cm != null) && cm.isActiveNetworkMetered();
+		} catch (Exception ex) {
+			Log.d(ex);
+			return false;
+		}
+	}
+
+	// The tallest video allowed by the data saver right now, 0 for no limit
+	private int qualityCap() {
+		int max = getAddon().dataSaverMax();
+		return ((max > 0) && onMobileData()) ? max : 0;
+	}
+
+	boolean wantsQualityControl() {
+		return getAddon().autoHighestQuality() || (qualityCap() > 0);
+	}
+
 	void setHighestVideoQuality() {
 		loadUrl("javascript:\n" +
 				"(function() {\n" +
 				CLEAR_HIGHEST_VIDEO_QUALITY_JS +
 				"  clearFermataQ();\n" +
 				"  var state = window.__fermataQ = { player: null, handler: null, timeout: null, attempts: 0 };\n" +
+				"  var cap = " + qualityCap() + ";\n" +
+				"  var HEIGHTS = {highres: 4320, hd2880: 2880, hd2160: 2160, hd1440: 1440, hd1080: 1080," +
+				" hd720: 720, large: 480, medium: 360, small: 240, tiny: 144};\n" +
 				"  function getPlayer() {\n" +
 				"    return document.querySelector('#movie_player') || document.querySelector('.html5-video-player');\n" +
 				"  }\n" +
@@ -477,10 +504,14 @@ public class YoutubeWebView extends FermataWebView {
 				"    if (!p || typeof p.getAvailableQualityLevels !== 'function') return false;\n" +
 				"    var levels = p.getAvailableQualityLevels();\n" +
 				"    if (!levels || levels.length === 0) return false;\n" +
-				"    var best = null;\n" +
+				"    var best = null, last = null;\n" +
 				"    for (var i = 0; i < levels.length; i++) {\n" +
-				"      if (levels[i] !== 'auto') { best = levels[i]; break; }\n" +
+				"      if (levels[i] === 'auto') continue;\n" +
+				"      last = levels[i];\n" +
+				"      var h = HEIGHTS[levels[i]] || 0;\n" +
+				"      if ((cap <= 0) || (h <= cap)) { best = levels[i]; break; }\n" +
 				"    }\n" +
+				"    if (!best) best = last;\n" +
 				"    if (!best) return false;\n" +
 				"    if (p.getPlaybackQuality && p.getPlaybackQuality() === best) return true;\n" +
 				"    if (typeof p.setPlaybackQualityRange === 'function') p.setPlaybackQualityRange(best, best);\n" +
@@ -782,12 +813,44 @@ public class YoutubeWebView extends FermataWebView {
 	private void handleVoiceCommand(String spoken) {
 		Matcher m = SEARCH_CMD.matcher(spoken);
 		if (!m.matches()) {
-			playByTitle(spoken);
+			if (!youtubeCommand(spoken) && !WebVoice.run(this, spoken, true)) playByTitle(spoken);
 			return;
 		}
 		String query = m.group(1).replaceAll("[.!?,]+$", "").trim();
 		if (query.isEmpty()) voiceMessage("Say what to search for");
 		else searchFor(query);
+	}
+
+	private static final Pattern NEXT_CMD = Pattern.compile("^next(?: video| one| song| track)?$");
+	private static final Pattern PREV_CMD = Pattern.compile("^(?:previous|last)(?: video| one| song| track)?$");
+	private static final Pattern HOME_CMD = Pattern.compile("^(?:go )?(?:youtube )?home(?: page)?$");
+
+	// Commands that only make sense on YouTube; the others are in WebVoice
+	private boolean youtubeCommand(String spoken) {
+		String t = WebVoice.clean(spoken);
+		MediaSessionCallback cb = MainActivityDelegate.get(getContext()).getMediaSessionCallback();
+
+		if (NEXT_CMD.matcher(t).matches()) {
+			evaluateJavascript("(function() {var b = document.querySelector('.ytp-next-button," +
+					"button[aria-label^=\"Next\"],.player-control-next-button');" +
+					" if (b) { b.click(); return 'ok'; } return 'none';})()", r -> {
+				if ((r != null) && r.contains("none")) cb.onSkipToNext();
+			});
+			return true;
+		}
+		if (PREV_CMD.matcher(t).matches()) {
+			evaluateJavascript("(function() {var b = document.querySelector('.ytp-prev-button," +
+					"button[aria-label^=\"Previous\"],.player-control-prev-button');" +
+					" if (b) { b.click(); return 'ok'; } return 'none';})()", r -> {
+				if ((r != null) && r.contains("none")) cb.onSkipToPrevious();
+			});
+			return true;
+		}
+		if (HOME_CMD.matcher(t).matches()) {
+			loadUrl("https://m.youtube.com/");
+			return true;
+		}
+		return false;
 	}
 
 	void searchFor(String query) {
