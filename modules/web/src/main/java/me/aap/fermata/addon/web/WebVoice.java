@@ -1,0 +1,615 @@
+package me.aap.fermata.addon.web;
+
+import static me.aap.fermata.addon.web.FermataJsInterface.JS_DICTATE;
+import static me.aap.fermata.addon.web.FermataJsInterface.JS_EVENT;
+import static me.aap.fermata.addon.web.FermataJsInterface.JS_VOICE_CONTROL;
+
+import android.content.Context;
+import android.media.AudioManager;
+import android.net.Uri;
+
+import org.json.JSONObject;
+
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import me.aap.fermata.ui.activity.MainActivityDelegate;
+import me.aap.utils.log.Log;
+
+/**
+ * Voice control and dictation for the web pages (the web browser and YouTube):
+ * <ul>
+ *   <li>spoken commands (pause, skip 30 seconds, speed 1.5, volume up, scroll down, open a bookmark...)</li>
+ *   <li>speech to text for the text field the user has tapped</li>
+ * </ul>
+ */
+public final class WebVoice {
+	private static final String SEARCH_URL = "https://www.google.com/search?q=";
+
+	private static final Pattern PAUSE =
+			Pattern.compile("^(?:pause|stop|hold on|wait)(?: the)?(?: video| playback| it| music)?$");
+	private static final Pattern PLAY =
+			Pattern.compile("^(?:play|resume|continue|unpause|start)(?: the)?(?: video| playback| it| music)?$");
+	private static final String AMOUNT = "(?: ([a-z0-9]+))?(?: (seconds?|secs?|minutes?|mins?))?$";
+	private static final Pattern FORWARD = Pattern.compile("^(skip|jump|fast forward|forward|go forward|ahead|" +
+			"skip ahead|skip forward|seek forward|jump ahead|jump forward)" + AMOUNT);
+	private static final Pattern BACKWARD = Pattern.compile("^(rewind|back|backward|backwards|go back|skip back|" +
+			"skip backward|skip backwards|seek back|seek backward|jump back|replay)" + AMOUNT);
+	private static final Pattern SPEED = Pattern.compile(
+			"^(?:playback )?speed(?: to| of)? ([a-z0-9. ]+?)(?: ?x| times)?$");
+	private static final Pattern SPEED_NORMAL = Pattern.compile("^(?:normal|regular|default|original) speed$");
+	private static final Pattern SPEED_DOUBLE = Pattern.compile("^(?:double|twice) speed$");
+	private static final Pattern VOL_UP = Pattern.compile(
+			"^(?:volume up|louder|raise volume|increase volume|turn it up|turn up|turn up the volume)$");
+	private static final Pattern VOL_DOWN = Pattern.compile(
+			"^(?:volume down|quieter|softer|lower volume|decrease volume|turn it down|turn down|" +
+					"turn down the volume)$");
+	private static final Pattern MUTE = Pattern.compile("^(?:mute|silence)(?: volume| sound)?$");
+	private static final Pattern UNMUTE = Pattern.compile("^unmute(?: volume| sound)?$");
+	private static final Pattern FULLSCREEN = Pattern.compile("^(?:go |enter )?full ?screen$|^maximi[sz]e$");
+	private static final Pattern EXIT_FULLSCREEN = Pattern.compile(
+			"^(?:exit|leave|quit) full ?screen$|^minimi[sz]e$|^(?:normal|small) screen$");
+	private static final Pattern SCROLL = Pattern.compile("^(?:scroll|page) (up|down)$");
+	private static final Pattern RELOAD = Pattern.compile("^(?:refresh|reload)(?: the)?(?: page)?$");
+	private static final Pattern SEARCH = Pattern.compile("^(?:search|google|look up)(?: for)?(?: (.*))?$");
+	private static final Pattern OPEN = Pattern.compile("^(?:open|go to|visit|navigate to|launch) (.+)$");
+	private static final Pattern CLICK = Pattern.compile("^(?:click|tap|press|select|choose|play)(?: on)? (.+)$");
+	private static final Pattern DOMAIN = Pattern.compile("^[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?:/.*)?$");
+
+	private WebVoice() {
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Page scripts
+	// ---------------------------------------------------------------------------------------------
+
+	/**
+	 * Speech to text: a small mic appears by the text field the user taps, and what is said is typed
+	 * into it. A search field is searched right away. Safe to run twice.
+	 */
+	private static final String DICTATION_JS = """
+			(function () {
+			  if (window.__fermataDict) return;
+			  var target = null, mic = null, msgEl = null, hideT = null, posT = null;
+			  var api = window.__fermataDict = {lastMic: 0};
+
+			  function isField(el) {
+			    if (!el || el.nodeType !== 1) return false;
+			    if (el.tagName === 'TEXTAREA') return !el.readOnly && !el.disabled;
+			    if (el.tagName === 'INPUT') {
+			      var t = (el.type || 'text').toLowerCase();
+			      if (['text', 'search', 'email', 'url', 'tel', ''].indexOf(t) < 0) return false;
+			      return !el.readOnly && !el.disabled;
+			    }
+			    return !!el.isContentEditable;
+			  }
+			  function searchLike(el) {
+			    var t = (el.type || '').toLowerCase();
+			    if (t === 'search') return true;
+			    if ((el.getAttribute('role') || '').toLowerCase() === 'searchbox') return true;
+			    var s = [el.name, el.id, el.className, el.getAttribute('aria-label'), el.placeholder]
+			      .join(' ').toLowerCase();
+			    if (s.indexOf('search') >= 0 || (' ' + s + ' ').indexOf(' q ') >= 0) return true;
+			    var f = el.form;
+			    return !!f && ((f.getAttribute('role') || '') === 'search' ||
+			      (f.action || '').toLowerCase().indexOf('search') >= 0 ||
+			      (f.className + '').toLowerCase().indexOf('search') >= 0);
+			  }
+			  function submit(el) {
+			    var f = el.form;
+			    if (f) {
+			      try { if (f.requestSubmit) f.requestSubmit(); else f.submit(); }
+			      catch (e) { try { f.submit(); } catch (e2) {} }
+			      return;
+			    }
+			    ['keydown', 'keypress', 'keyup'].forEach(function (t) {
+			      el.dispatchEvent(new KeyboardEvent(t, {key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true}));
+			    });
+			  }
+			  function ensureMsg() {
+			    if (msgEl && msgEl.isConnected) return msgEl;
+			    if (!document.body) return null;
+			    msgEl = document.createElement('div');
+			    msgEl.id = '__fermataDictMsg';
+			    msgEl.style.cssText = 'position:fixed;left:50%;bottom:190px;transform:translateX(-50%);' +
+			      'max-width:80%;background:rgba(0,0,0,0.85);color:#fff;padding:10px 16px;border-radius:8px;' +
+			      'font-size:18px;z-index:2147483647;display:none;text-align:center;pointer-events:none;';
+			    document.body.appendChild(msgEl);
+			    return msgEl;
+			  }
+			  function hideMic() {
+			    if (mic) mic.style.display = 'none';
+			    if (posT) { clearInterval(posT); posT = null; }
+			  }
+			  function place() {
+			    if (!mic || !target || !target.isConnected) { hideMic(); return; }
+			    var r = target.getBoundingClientRect();
+			    if (r.width < 40 || r.bottom < 0 || r.top > innerHeight) { mic.style.display = 'none'; return; }
+			    var s = 44;
+			    var left = Math.min(r.right - s, innerWidth - s - 4);
+			    var top = r.bottom + 4;
+			    if (top + s > innerHeight - 2) top = r.top - s - 4;
+			    mic.style.left = Math.max(2, left) + 'px';
+			    mic.style.top = Math.max(2, top) + 'px';
+			    mic.style.display = 'block';
+			  }
+			  function showMic(el) {
+			    if (!document.body) return;
+			    clearTimeout(hideT);
+			    if (!mic || !mic.isConnected) {
+			      mic = document.createElement('button');
+			      mic.id = '__fermataMic';
+			      mic.type = 'button';
+			      mic.setAttribute('aria-label', 'Dictate');
+			      mic.textContent = '\\uD83C\\uDFA4';
+			      mic.style.cssText = 'position:fixed;width:44px;height:44px;border-radius:22px;border:0;' +
+			        'background:#2e7d32;color:#fff;font-size:22px;z-index:2147483647;padding:0;display:none;' +
+			        'box-shadow:0 2px 6px rgba(0,0,0,0.4);';
+			      mic.addEventListener('mousedown', function (e) {
+			        e.preventDefault();
+			        api.lastMic = Date.now();
+			        clearTimeout(hideT);
+			      }, true);
+			      mic.addEventListener('touchstart', function () {
+			        api.lastMic = Date.now();
+			        clearTimeout(hideT);
+			      }, {passive: true, capture: true});
+			      mic.addEventListener('click', function (e) {
+			        e.preventDefault();
+			        e.stopPropagation();
+			        api.lastMic = Date.now();
+			        __EVENT_CALL__;
+			      }, true);
+			      document.body.appendChild(mic);
+			    }
+			    target = el;
+			    place();
+			    if (!posT) posT = setInterval(place, 400);
+			  }
+
+			  api.msg = function (t, ms) {
+			    var m = ensureMsg();
+			    if (!m) return;
+			    m.textContent = t;
+			    m.style.display = 'block';
+			    clearTimeout(m._t);
+			    m._t = setTimeout(function () { m.style.display = 'none'; }, ms || 4000);
+			  };
+			  api.busy = function (b) {
+			    var c = b ? '#1a73e8' : '#2e7d32';
+			    if (mic) mic.style.background = c;
+			    var g = document.getElementById('__fermataVoiceBtn');
+			    if (g) g.style.background = c;
+			  };
+			  api.insert = function (text) {
+			    var el = target;
+			    if (!el || !el.isConnected) el = document.activeElement;
+			    if (!el || !isField(el)) { api.msg('Tap a text field first'); return false; }
+			    try { el.focus(); } catch (e) {}
+			    var sl = searchLike(el);
+			    if (el.isContentEditable) {
+			      if (sl) document.execCommand('selectAll', false, null);
+			      if (!document.execCommand('insertText', false, text)) {
+			        el.textContent = (sl ? '' : el.textContent + ' ') + text;
+			        el.dispatchEvent(new InputEvent('input', {bubbles: true, data: text, inputType: 'insertText'}));
+			      }
+			    } else {
+			      var proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+			      var set = Object.getOwnPropertyDescriptor(proto, 'value').set;
+			      var cur = el.value || '';
+			      var v = text;
+			      if (!sl && cur) {
+			        var a = (typeof el.selectionStart === 'number') ? el.selectionStart : cur.length;
+			        var b = (typeof el.selectionEnd === 'number') ? el.selectionEnd : cur.length;
+			        var pre = cur.substring(0, a);
+			        v = pre + ((pre && pre.charAt(pre.length - 1) !== ' ') ? ' ' : '') + text + cur.substring(b);
+			      }
+			      set.call(el, v);
+			      el.dispatchEvent(new InputEvent('input', {bubbles: true, data: text, inputType: 'insertText'}));
+			      el.dispatchEvent(new Event('change', {bubbles: true}));
+			      try { el.setSelectionRange(v.length, v.length); } catch (e) {}
+			    }
+			    api.msg('Typed: ' + text, 2500);
+			    if (sl) setTimeout(function () { submit(el); }, 250);
+			    return true;
+			  };
+
+			  document.addEventListener('focusin', function (e) {
+			    if (isField(e.target)) showMic(e.target);
+			  }, true);
+			  document.addEventListener('focusout', function () {
+			    clearTimeout(hideT);
+			    hideT = setTimeout(function () {
+			      if (Date.now() - api.lastMic > 1500 && !isField(document.activeElement)) hideMic();
+			    }, 700);
+			  }, true);
+			  if (isField(document.activeElement)) showMic(document.activeElement);
+			})();
+			""";
+
+	/** The floating mic of the web browser pages: starts the voice control. */
+	private static final String BUTTON_JS = """
+			(function () {
+			  function ensure() {
+			    if (document.getElementById('__fermataVoiceBtn') || !document.body) return;
+			    var b = document.createElement('button');
+			    b.id = '__fermataVoiceBtn';
+			    b.type = 'button';
+			    b.setAttribute('aria-label', 'Voice control');
+			    b.textContent = '\\uD83C\\uDFA4';
+			    b.style.cssText = 'position:fixed;right:12px;bottom:90px;width:52px;height:52px;border-radius:26px;' +
+			      'border:0;background:#2e7d32;color:#fff;font-size:24px;z-index:2147483647;opacity:0.6;padding:0;';
+			    b.addEventListener('mousedown', function (e) { e.preventDefault(); }, true);
+			    b.addEventListener('click', function (e) {
+			      e.preventDefault();
+			      e.stopPropagation();
+			      if (window.__fermataDict) window.__fermataDict.lastMic = Date.now();
+			      __EVENT_CALL__;
+			    }, true);
+			    document.body.appendChild(b);
+			  }
+			  ensure();
+			  if (!window.__fermataVoiceBtnT) window.__fermataVoiceBtnT = setInterval(ensure, 3000);
+			})();
+			""";
+
+	/** Clicks the best match of the spoken words among the links and buttons of the page. */
+	private static final String CLICK_JS = """
+			(function (spoken) {
+			  function norm(s) {
+			    return String(s || '').toLowerCase().normalize('NFC')
+			      .replace(/[^\\p{L}\\p{M}\\p{N}\\s]/gu, ' ').replace(/\\s+/g, ' ').trim();
+			  }
+			  function words(s) { var n = norm(s); return n ? n.split(' ') : []; }
+			  var q = words(spoken);
+			  if (!q.length) return JSON.stringify({ok: false});
+			  var list = document.querySelectorAll(
+			    'a[href],button,[role=button],[role=link],input[type=submit],input[type=button],summary');
+			  var best = null, bestScore = 0;
+			  for (var i = 0; i < list.length; i++) {
+			    var el = list[i];
+			    if (!el.getClientRects().length) continue;
+			    var t = words([el.getAttribute('aria-label'), el.getAttribute('title'), el.textContent,
+			      el.value, el.getAttribute('alt')].join(' '));
+			    if (!t.length) continue;
+			    var hit = 0;
+			    for (var a = 0; a < q.length; a++) {
+			      for (var b = 0; b < t.length; b++) {
+			        if (t[b] === q[a] || (q[a].length >= 3 && t[b].indexOf(q[a]) === 0)) { hit++; break; }
+			      }
+			    }
+			    var s = hit / q.length;
+			    if (s === 1 && t.length > q.length) s = 0.95 - Math.min(0.2, (t.length - q.length) * 0.01);
+			    if (s > bestScore) { best = el; bestScore = s; }
+			  }
+			  if (!best || bestScore < 0.6) return JSON.stringify({ok: false});
+			  try { best.scrollIntoView({block: 'center'}); } catch (e) {}
+			  best.click();
+			  return JSON.stringify({ok: true});
+			})(__SPOKEN__);
+			""";
+
+	static void injectDictation(FermataWebView web) {
+		web.evaluateJavascript(DICTATION_JS.replace("__EVENT_CALL__", JS_EVENT + "(" + JS_DICTATE + ", null)"), null);
+	}
+
+	static void injectButton(FermataWebView web) {
+		web.evaluateJavascript(BUTTON_JS.replace("__EVENT_CALL__", JS_EVENT + "(" + JS_VOICE_CONTROL + ", null)"),
+				null);
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Listening
+	// ---------------------------------------------------------------------------------------------
+
+	/** Listens for a command and runs it. */
+	public static void control(FermataWebView web) {
+		listen(web, text -> {
+			Log.d("Voice command: ", text);
+			if (!run(web, text, false)) say(web, "Didn't understand: " + text);
+		});
+	}
+
+	/** Listens and types what is said into the selected text field. */
+	public static void dictate(FermataWebView web) {
+		listen(web, text -> {
+			Log.d("Dictation: ", text);
+			web.evaluateJavascript("window.__fermataDict && window.__fermataDict.insert(" +
+					JSONObject.quote(text) + ");", null);
+		});
+	}
+
+	private static void listen(FermataWebView web, Consumer<String> consumer) {
+		web.post(() -> {
+			MainActivityDelegate a = MainActivityDelegate.get(web.getContext());
+			a.getMediaSessionCallback().reassertFocus();
+			say(web, "Listening...", 15000);
+			busy(web, true);
+			a.startSpeechRecognizer(null, false).main().onCompletion((q, err) -> {
+				busy(web, false);
+				if (err != null) {
+					Log.e(err, "Speech recognition failed");
+					say(web, "Voice recognition failed");
+				} else if ((q == null) || q.isEmpty() || q.get(0).isBlank()) {
+					say(web, "Didn't catch that");
+				} else {
+					consumer.accept(q.get(0));
+				}
+			});
+		});
+	}
+
+	public static void say(FermataWebView web, String text) {
+		say(web, text, 4000);
+	}
+
+	private static void say(FermataWebView web, String text, int ms) {
+		web.evaluateJavascript("window.__fermataDict && window.__fermataDict.msg(" + JSONObject.quote(text) +
+				", " + ms + ");", null);
+	}
+
+	private static void busy(FermataWebView web, boolean busy) {
+		web.evaluateJavascript("window.__fermataDict && window.__fermataDict.busy(" + busy + ");", null);
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Commands
+	// ---------------------------------------------------------------------------------------------
+
+	/** Lower case, without the leading "ok", "hey", "please" and the trailing punctuation. */
+	public static String clean(String spoken) {
+		if (spoken == null) return "";
+		String t = spoken.toLowerCase(Locale.ROOT).trim().replaceAll("[.!?,]+$", "").trim();
+		t = t.replaceAll("^(?:(?:ok|okay|hey|please)[ ,]+)+", "").trim();
+		return t.replaceAll("\\s+", " ");
+	}
+
+	/**
+	 * Runs a spoken command.
+	 *
+	 * @param youtube the YouTube page: its own commands (search, select a video) are handled by the caller
+	 * @return false if it's not a command
+	 */
+	public static boolean run(FermataWebView web, String spoken, boolean youtube) {
+		String t = clean(spoken);
+		if (t.isEmpty()) return false;
+		Matcher m;
+
+		if (PAUSE.matcher(t).matches()) {
+			media(web, "v.pause();", "Paused");
+		} else if (PLAY.matcher(t).matches()) {
+			media(web, "var p = v.play(); if (p && p.catch) p.catch(function () {});", "Playing");
+		} else if ((m = FORWARD.matcher(t)).matches() && seek(web, m, 1)) {
+			return true;
+		} else if ((m = BACKWARD.matcher(t)).matches() && seek(web, m, -1)) {
+			return true;
+		} else if ((m = SPEED.matcher(t)).matches() && speed(web, m.group(1))) {
+			return true;
+		} else if (SPEED_NORMAL.matcher(t).matches()) {
+			setSpeed(web, 1);
+		} else if (SPEED_DOUBLE.matcher(t).matches()) {
+			setSpeed(web, 2);
+		} else if (VOL_UP.matcher(t).matches()) {
+			volume(web, AudioManager.ADJUST_RAISE);
+		} else if (VOL_DOWN.matcher(t).matches()) {
+			volume(web, AudioManager.ADJUST_LOWER);
+		} else if (MUTE.matcher(t).matches()) {
+			volume(web, AudioManager.ADJUST_MUTE);
+		} else if (UNMUTE.matcher(t).matches()) {
+			volume(web, AudioManager.ADJUST_UNMUTE);
+		} else if (EXIT_FULLSCREEN.matcher(t).matches()) {
+			FermataChromeClient c = web.getWebChromeClient();
+			if ((c != null) && c.isFullScreen()) c.exitFullScreen();
+			else web.evaluateJavascript("if (document.fullscreenElement) document.exitFullscreen();", null);
+		} else if (FULLSCREEN.matcher(t).matches()) {
+			fullScreen(web, youtube);
+		} else if ((m = SCROLL.matcher(t)).matches()) {
+			double d = "down".equals(m.group(1)) ? 0.8 : -0.8;
+			web.evaluateJavascript("window.scrollBy(0, " + d + " * window.innerHeight);", null);
+		} else if (RELOAD.matcher(t).matches()) {
+			web.reload();
+		} else if (!youtube && (m = SEARCH.matcher(t)).matches()) {
+			String q = (m.group(1) == null) ? "" : m.group(1).trim();
+			if (q.isEmpty()) say(web, "Say what to search for");
+			else web.loadUrl(SEARCH_URL + Uri.encode(q));
+		} else if (!youtube && (m = OPEN.matcher(t)).matches()) {
+			open(web, m.group(1).trim());
+		} else if (!youtube && (m = CLICK.matcher(t)).matches()) {
+			click(web, m.group(1).trim(), false);
+		} else {
+			return false;
+		}
+
+		return true;
+	}
+
+	/** Runs the script with v = the video that is playing, or else the biggest one. */
+	private static void media(FermataWebView web, String body, String done) {
+		String js = """
+				(function () {
+				  function vids(w, out) {
+				    try {
+				      var d = w.document, l = d.querySelectorAll('video');
+				      for (var i = 0; i < l.length; i++) out.push(l[i]);
+				      var f = d.querySelectorAll('iframe');
+				      for (var j = 0; j < f.length; j++) {
+				        try { if (f[j].contentWindow && f[j].contentWindow.document) vids(f[j].contentWindow, out); }
+				        catch (e) {}
+				      }
+				    } catch (e) {}
+				    return out;
+				  }
+				  var all = vids(window, []), v = null, best = -1;
+				  for (var i = 0; i < all.length; i++) {
+				    var r = all[i].getBoundingClientRect();
+				    var s = (all[i].paused ? 0 : 1e9) + r.width * r.height;
+				    if (s > best) { best = s; v = all[i]; }
+				  }
+				  if (!v) return 'none';
+				  __BODY__
+				  return 'ok';
+				})()""".replace("__BODY__", body);
+		web.evaluateJavascript(js, r -> {
+			if ((r != null) && r.contains("none")) say(web, "No video found");
+			else if (done != null) say(web, done, 2000);
+		});
+	}
+
+	private static boolean seek(FermataWebView web, Matcher m, int dir) {
+		String key = m.group(1);
+		String num = m.group(2);
+		String unit = m.group(3);
+		int n = (num == null) ? -1 : number(num);
+		if ((num != null) && (n < 0)) return false;
+
+		if (n < 0) {
+			if (unit != null) return false;
+			if ("back".equals(key) || "go back".equals(key)) {
+				if (web.canGoBack()) web.goBack();
+				else say(web, "Nothing to go back to");
+				return true;
+			}
+			if (("forward".equals(key) || "go forward".equals(key)) && web.canGoForward()) {
+				web.goForward();
+				return true;
+			}
+			n = 10;
+		}
+
+		if ((unit != null) && unit.startsWith("min")) n *= 60;
+		n = Math.min(n, 3600);
+		int delta = dir * n;
+		media(web, "var t = v.currentTime + (" + delta + "); var max = isFinite(v.duration) ? v.duration : t;" +
+				" v.currentTime = Math.max(0, Math.min(max, t));", ((dir > 0) ? "Forward " : "Back ") + n + " s");
+		return true;
+	}
+
+	private static boolean speed(FermataWebView web, String spoken) {
+		double s = parseSpeed(spoken.replace(" point ", "."));
+		if ((s < 0.25) || (s > 4)) return false;
+		setSpeed(web, s);
+		return true;
+	}
+
+	private static void setSpeed(FermataWebView web, double speed) {
+		media(web, "v.playbackRate = " + speed + ";", "Speed " + speed + "x");
+	}
+
+	private static double parseSpeed(String s) {
+		s = s.trim();
+		try {
+			return Double.parseDouble(s);
+		} catch (NumberFormatException ex) {
+			// words
+		}
+		String[] p = s.split("\\.");
+		if (p.length == 2) {
+			int a = number(p[0]);
+			int b = number(p[1]);
+			if ((a >= 0) && (b >= 0)) return Double.parseDouble(a + "." + b);
+		}
+		return number(s);
+	}
+
+	private static int number(String s) {
+		if (s == null) return -1;
+		s = s.trim().toLowerCase(Locale.ROOT);
+		if (s.isEmpty()) return -1;
+		try {
+			return Integer.parseInt(s);
+		} catch (NumberFormatException ex) {
+			// words
+		}
+		return switch (s) {
+			case "a", "an", "one" -> 1;
+			case "two" -> 2;
+			case "three" -> 3;
+			case "four" -> 4;
+			case "five" -> 5;
+			case "six" -> 6;
+			case "seven" -> 7;
+			case "eight" -> 8;
+			case "nine" -> 9;
+			case "ten" -> 10;
+			case "eleven" -> 11;
+			case "twelve" -> 12;
+			case "fifteen" -> 15;
+			case "twenty" -> 20;
+			case "thirty" -> 30;
+			case "forty" -> 40;
+			case "fifty" -> 50;
+			case "sixty" -> 60;
+			case "ninety" -> 90;
+			default -> -1;
+		};
+	}
+
+	private static void volume(FermataWebView web, int direction) {
+		Context ctx = web.getContext();
+		AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+		if (am != null) am.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI);
+	}
+
+	private static void fullScreen(FermataWebView web, boolean youtube) {
+		if (youtube) {
+			FermataChromeClient c = web.getWebChromeClient();
+			if ((c != null) && c.canEnterFullScreen()) c.enterFullScreen();
+			else say(web, "Start a video first");
+		} else {
+			// The page may refuse it, as it isn't a tap
+			media(web, "var f = v.requestFullscreen || v.webkitRequestFullscreen;" +
+					" if (f) { var p = f.call(v); if (p && p.catch) p.catch(function () {}); }", "Full screen");
+		}
+	}
+
+	private static void open(FermataWebView web, String arg) {
+		WebBrowserAddon a = web.getAddon();
+
+		if (a != null) {
+			Map<String, String> bookmarks = a.getBookmarks();
+			for (Map.Entry<String, String> e : bookmarks.entrySet()) {
+				String name = e.getValue();
+				if ((name != null) && name.trim().equalsIgnoreCase(arg)) {
+					say(web, "Opening " + name);
+					web.loadUrl(e.getKey());
+					return;
+				}
+			}
+			for (Map.Entry<String, String> e : bookmarks.entrySet()) {
+				String name = e.getValue();
+				if ((name != null) && !name.isBlank() && name.toLowerCase(Locale.ROOT).contains(arg)) {
+					say(web, "Opening " + name);
+					web.loadUrl(e.getKey());
+					return;
+				}
+			}
+		}
+
+		String d = arg.replace(" dot ", ".").replace(" ", "");
+		if (DOMAIN.matcher(d).matches()) {
+			say(web, "Opening " + d);
+			web.loadUrl("https://" + d);
+		} else {
+			click(web, arg, true);
+		}
+	}
+
+	/** Taps the link or button that best matches the words; if there's none, optionally searches for them. */
+	private static void click(FermataWebView web, String words, boolean searchIfNone) {
+		// The page is told to go to another site by a script, not by a tap: don't mistake it for a pop-up
+		web.markTrustedTap();
+		web.evaluateJavascript(CLICK_JS.replace("__SPOKEN__", JSONObject.quote(words)), r -> {
+			if ((r != null) && r.contains("true")) {
+				say(web, "Tapped: " + words, 2000);
+			} else if (searchIfNone) {
+				say(web, "Searching for " + words);
+				web.loadUrl(SEARCH_URL + Uri.encode(words));
+			} else {
+				say(web, "Couldn't find \"" + words + "\"");
+			}
+		});
+	}
+}

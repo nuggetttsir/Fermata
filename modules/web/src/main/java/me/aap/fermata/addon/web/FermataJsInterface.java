@@ -16,6 +16,8 @@ public class FermataJsInterface {
 	public static final int JS_EDIT = 0;
 	public static final int JS_ERR = 1;
 	protected static final int JS_LAST = 1;
+	public static final int JS_VOICE_CONTROL = JS_LAST + 20;
+	public static final int JS_DICTATE = JS_LAST + 21;
 	private final FermataWebView webView;
 
 	public FermataJsInterface(FermataWebView webView) {
@@ -41,6 +43,12 @@ public class FermataJsInterface {
 				break;
 			case JS_ERR:
 				Log.e("JavaScript error: ", data);
+				break;
+			case JS_VOICE_CONTROL:
+				getWebView().voiceControl();
+				break;
+			case JS_DICTATE:
+				getWebView().dictate();
 				break;
 		}
 	}
