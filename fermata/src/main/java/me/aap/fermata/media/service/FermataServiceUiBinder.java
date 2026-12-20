@@ -85,7 +85,9 @@ public class FermataServiceUiBinder extends BasicEventBroadcaster<FermataService
 	}
 
 	public boolean isPlaying() {
-		PlaybackStateCompat st = mediaController.getPlaybackState();
+		// Fermata's own state, not the one published to the system, which says "playing" while the web
+		// browser tab plays, even if a video in Fermata is paused
+		PlaybackStateCompat st = getMediaSessionCallback().getPlaybackState();
 		return (st != null) && (st.getState() == STATE_PLAYING || st.getState() == STATE_BUFFERING);
 	}
 

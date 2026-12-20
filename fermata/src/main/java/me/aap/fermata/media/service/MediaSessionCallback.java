@@ -1614,6 +1614,9 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		if (!webAudioPlaying) return state;
 		int st = state.getState();
 		if ((st != STATE_PAUSED) && (st != STATE_STOPPED) && (st != STATE_NONE)) return state;
+		// A Fermata item (e.g. a YouTube video) is loaded and paused: report that honestly, otherwise
+		// the car shows "playing" and its Play button sends Pause, so the video can't be started
+		if ((st == STATE_PAUSED) && (metadata != null)) return state;
 		return new PlaybackStateCompat.Builder().setActions(state.getActions())
 				.setState(STATE_PLAYING, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1.0f).build();
 	}
