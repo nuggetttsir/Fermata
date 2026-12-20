@@ -70,6 +70,15 @@ public abstract class MainActivityFragment extends ActivityFragment {
 		return false;
 	}
 
+	/**
+	 * Runs a spoken command (that was said after switching to this fragment).
+	 *
+	 * @return false if the fragment isn't ready yet or doesn't support it
+	 */
+	public boolean runVoiceText(String text) {
+		return false;
+	}
+
 	public void voiceCommand(VoiceCommand cmd) {
 	}
 }
