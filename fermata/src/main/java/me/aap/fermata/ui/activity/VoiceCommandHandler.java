@@ -120,6 +120,9 @@ class VoiceCommandHandler {
 		init();
 		cmd = subst(cmd);
 
+		// "YouTube tab", "Browser tab", "Internet tab" (+ whatever is said after them)
+		if (TabVoiceCommand.run(activity, cmd)) return true;
+
 		AddonManager amgr = AddonManager.get();
 
 		if (amgr.hasAddon(R.id.chat_addon)) {
