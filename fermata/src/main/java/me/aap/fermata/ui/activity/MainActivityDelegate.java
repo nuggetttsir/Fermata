@@ -50,6 +50,7 @@ import android.os.Build.VERSION;
 import android.os.Build.VERSION_CODES;
 import android.os.Bundle;
 import android.os.OperationCanceledException;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
@@ -861,6 +862,9 @@ public class MainActivityDelegate extends ActivityDelegate
 			i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
 			i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
 			i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+			// Don't cut the person off when they pause to think
+			i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L);
+			i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L);
 			speechListener = new SpeechListener(p, textInput);
 			speechListener.start(i);
 			return p;
@@ -1236,6 +1240,11 @@ public class MainActivityDelegate extends ActivityDelegate
 		private final SpeechRecognizer recognizer;
 		private final MaterialTextView text;
 		private PlaybackStateCompat playbackState;
+		/** How long to keep listening for the first words before giving up. */
+		private static final long LISTEN_MS = 10000;
+		private Intent intent;
+		private long startTime;
+		private boolean menuShown;
 
 		private SpeechListener(Promise<List<String>> promise, boolean textInput) {
 			this.promise = promise;
@@ -1258,6 +1267,8 @@ public class MainActivityDelegate extends ActivityDelegate
 			} else {
 				playbackState = null;
 			}
+			intent = i;
+			startTime = SystemClock.uptimeMillis();
 			recognizer.startListening(i);
 		}
 
@@ -1277,6 +1288,8 @@ public class MainActivityDelegate extends ActivityDelegate
 
 		@Override
 		public void onReadyForSpeech(Bundle params) {
+			if (menuShown) return; // listening was restarted, the menu is still there
+			menuShown = true;
 			getContextMenu().show(b -> {
 				Context ctx = getContext();
 				DisplayMetrics dm = getResources().getDisplayMetrics();
@@ -1340,6 +1353,24 @@ public class MainActivityDelegate extends ActivityDelegate
 
 		@Override
 		public void onError(int error) {
+			// The recognizer gives up after a few seconds of silence. Keep listening until LISTEN_MS has passed.
+			if (((error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) || (error == SpeechRecognizer.ERROR_NO_MATCH)) &&
+					(intent != null) && (speechListener == this) &&
+					(SystemClock.uptimeMillis() - startTime < LISTEN_MS - 500)) {
+				postDelayed(() -> {
+					if (speechListener != this) return;
+					try {
+						recognizer.cancel();
+						recognizer.startListening(intent);
+					} catch (Exception ex) {
+						Log.e(ex, "Failed to restart speech recognition");
+						promise.completeExceptionally(ex);
+						hideActiveMenu();
+					}
+				}, 150);
+				return;
+			}
+
 			String msg = "Speech recognition failed with error code " + error;
 			Log.e(msg);
 			promise.completeExceptionally(new IOException(msg));
