@@ -191,7 +191,9 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 			if (chrome == null) return;
 
 			// Only while on screen: off screen, full screen would hide the page and pause the video
-			if (isResumed() && !DEFAULT_URLS.contains(getUrl())) chrome.enterFullScreen();
+			if (isResumed() && !DEFAULT_URLS.contains(getUrl()) && chrome.isAutoFullScreenAllowed()) {
+				chrome.enterFullScreen();
+			}
 		} else if (YoutubeMediaEngine.isYoutubeItem(oldItem)) {
 			FermataWebView v = getWebView();
 			if (v == null) return;
@@ -235,6 +237,15 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 		YoutubeWebView v = getWebView();
 		if (v == null) return false;
 		v.listenAndPlay();
+		return true;
+	}
+
+	// Voice commands said after "YouTube tab" (e.g. "go to the YouTube tab and search for cats")
+	@Override
+	public boolean runVoiceText(String text) {
+		YoutubeWebView v = getWebView();
+		if ((v == null) || (v.getWebChromeClient() == null)) return false;
+		v.post(() -> v.runVoiceText(text));
 		return true;
 	}
 

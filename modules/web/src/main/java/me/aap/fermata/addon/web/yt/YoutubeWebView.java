@@ -813,14 +813,36 @@ public class YoutubeWebView extends FermataWebView {
 			Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
 
 	private void handleVoiceCommand(String spoken) {
+		runVoiceText(spoken);
+	}
+
+	/**
+	 * Runs what was said: one command or several in a row ("search for cats and then play the first
+	 * one"). Also gets what is said after "YouTube tab".
+	 */
+	void runVoiceText(String spoken) {
+		WebVoice.runText(this, spoken, true, this::isYoutubeCommand, this::runOneVoiceCommand);
+	}
+
+	/** The commands of the YouTube screen itself (the others are in WebVoice). */
+	private boolean isYoutubeCommand(String t) {
+		return SEARCH_CMD.matcher(t).matches() || NEXT_CMD.matcher(t).matches() ||
+				PREV_CMD.matcher(t).matches() || HOME_CMD.matcher(t).matches() ||
+				SB_SKIP_CMD.matcher(t).matches() || SB_UNDO_CMD.matcher(t).matches() ||
+				SB_HIGHLIGHT_CMD.matcher(t).matches() || SB_TOGGLE_CMD.matcher(t).matches();
+	}
+
+	private boolean runOneVoiceCommand(String spoken) {
 		Matcher m = SEARCH_CMD.matcher(spoken);
 		if (!m.matches()) {
+			// What is not a command is the title of a video to play
 			if (!youtubeCommand(spoken) && !WebVoice.run(this, spoken, true)) playByTitle(spoken);
-			return;
+			return true;
 		}
 		String query = m.group(1).replaceAll("[.!?,]+$", "").trim();
 		if (query.isEmpty()) voiceMessage("Say what to search for");
 		else searchFor(query);
+		return true;
 	}
 
 	private static final Pattern NEXT_CMD = Pattern.compile("^next(?: video| one| song| track)?$");
