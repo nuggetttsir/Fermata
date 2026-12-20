@@ -24,6 +24,7 @@ import me.aap.utils.pref.PreferenceStore.Pref;
 final class YoutubeSponsorBlock {
 	private static final Pref<BooleanSupplier> ENABLED = Pref.b("YT_SPONSOR_BLOCK", false);
 	private static final Pref<BooleanSupplier> ANNOUNCE = Pref.b("YT_SB_ANNOUNCE", true);
+	private static final Pref<BooleanSupplier> MARKERS = Pref.b("YT_SB_MARKERS", true);
 	private static final Category[] CATEGORIES = {
 			new Category("sponsor", Pref.b("YT_SB_SPONSOR", true), R.string.sponsorblock_cat_sponsor),
 			new Category("selfpromo", Pref.b("YT_SB_SELFPROMO", true), R.string.sponsorblock_cat_selfpromo),
@@ -68,6 +69,14 @@ final class YoutubeSponsorBlock {
 			o.visibility = sponsorBlockVisibility(visibility, ps);
 		});
 
+		sponsorBlock.addBooleanPref(o -> {
+			o.store = ps;
+			o.pref = MARKERS;
+			o.title = R.string.sponsorblock_markers;
+			o.subtitle = R.string.sponsorblock_markers_sub;
+			o.visibility = sponsorBlockVisibility(visibility, ps);
+		});
+
 		for (Category c : CATEGORIES) {
 			sponsorBlock.addBooleanPref(o -> {
 				o.store = ps;
@@ -80,7 +89,7 @@ final class YoutubeSponsorBlock {
 	}
 
 	static boolean isPreferenceChanged(List<Pref<?>> prefs) {
-		if (prefs.contains(ENABLED) || prefs.contains(ANNOUNCE)) return true;
+		if (prefs.contains(ENABLED) || prefs.contains(ANNOUNCE) || prefs.contains(MARKERS)) return true;
 		for (Category c : CATEGORIES) {
 			if (prefs.contains(c.pref)) return true;
 		}
@@ -97,6 +106,7 @@ final class YoutubeSponsorBlock {
 
 	static String getConfigJson(PreferenceStore ps) {
 		return "{\"enabled\":" + ps.getBooleanPref(ENABLED) + ",\"announce\":" + ps.getBooleanPref(ANNOUNCE) +
+				",\"markers\":" + ps.getBooleanPref(MARKERS) +
 				",\"categories\":" + getCategoriesJson(ps) + ",\"actionTypes\":[\"skip\",\"poi\"]}";
 	}
 
