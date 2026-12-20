@@ -176,6 +176,8 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	private boolean keepSessionActive;
 	// A video/audio is playing in the web browser tab, which isn't a Fermata engine
 	private boolean webAudioPlaying;
+	// Pauses the browser tab's audio, set by the browser tab
+	private Runnable webAudioPauser;
 	// Session metadata made up while the browser tab plays and there's no Fermata item
 	private boolean webPlaceholder;
 	private AudioFocusRequestCompat holdFocusReq;
@@ -716,6 +718,9 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	@Override
 	public void onPause() {
 		ev("onPause");
+		// The car, a headset, etc. pause what they see playing: the browser tab, if the loaded item
+		// (e.g. a YouTube video) is paused
+		if (webAudioPlaying && !isPlaying() && isRequestFromOtherApp() && pauseWebAudio()) return;
 		PlayableItem i;
 		MediaEngine eng = getEngine();
 		if ((eng == null) || ((i = eng.getSource()) == null)) return;
@@ -1602,7 +1607,8 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	 * doesn't show the audio as paused and refuse to change the volume. Only the state published to
 	 * the session is affected, not Fermata's own playback logic or its play/pause handling.
 	 */
-	public void setWebAudioPlaying(boolean playing) {
+	public void setWebAudioPlaying(boolean playing, @Nullable Runnable pauser) {
+		if (playing) webAudioPauser = pauser;
 		if (webAudioPlaying == playing) return;
 		webAudioPlaying = playing;
 		ev("web audio " + (playing ? "playing" : "stopped"));
@@ -1633,13 +1639,28 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		return webAudioPlaying;
 	}
 
+	/**
+	 * Pauses the audio/video playing in the web browser tab.
+	 *
+	 * @return false if the browser tab isn't playing, so there was nothing to pause
+	 */
+	public boolean pauseWebAudio() {
+		Runnable pauser = webAudioPauser;
+		if (!webAudioPlaying || (pauser == null)) return false;
+		ev("pause web audio");
+		pauser.run();
+		return true;
+	}
+
 	private PlaybackStateCompat sessionState(PlaybackStateCompat state) {
 		if (!webAudioPlaying) return state;
 		int st = state.getState();
 		if ((st != STATE_PAUSED) && (st != STATE_STOPPED) && (st != STATE_NONE)) return state;
-		// A Fermata item (e.g. a YouTube video) is loaded and paused: report that honestly, otherwise
-		// the car shows "playing" and its Play button sends Pause, so the video can't be started
-		if ((st == STATE_PAUSED) && (metadata != null)) return state;
+		// Whatever Fermata item (e.g. a YouTube video) is loaded and paused, the browser tab is what
+		// plays now (the two never play at the same time), so it must show as playing: otherwise the
+		// car treats the session as paused and doesn't let the browser tab's volume be changed. Its
+		// Pause button then pauses the browser tab (see onPause()), after which the item is shown as
+		// paused again and can be started.
 		return new PlaybackStateCompat.Builder().setActions(state.getActions())
 				.setState(STATE_PLAYING, PlaybackStateCompat.PLAYBACK_POSITION_UNKNOWN, 1.0f).build();
 	}
