@@ -97,6 +97,26 @@ public class WebBrowserFragment extends MainActivityFragment
 		}
 	}
 
+	// The voice control of the web browser tab: the spoken commands of the page (see WebVoice)
+	@Override
+	public boolean startVoiceAssistant() {
+		FermataWebView v = getWebView();
+		if (v == null) return false;
+		MainActivityDelegate a = MainActivityDelegate.get(v.getContext());
+		// A text field of the app is being typed in: leave it to the default voice input
+		if ((a == null) || a.getAppActivity().isInputActive()) return false;
+		v.voiceControl();
+		return true;
+	}
+
+	@Override
+	public boolean runVoiceText(String text) {
+		FermataWebView v = getWebView();
+		if ((v == null) || (v.getWebChromeClient() == null)) return false;
+		v.post(() -> WebVoice.runText(v, text, false, null, t -> WebVoice.run(v, t, false)));
+		return true;
+	}
+
 	@Override
 	public void onPause() {
 		super.onPause();
@@ -194,7 +214,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		FermataChromeClient chrome = v.getWebChromeClient();
 
 		if ((chrome != null) && chrome.isFullScreen()) {
-			chrome.exitFullScreen();
+			chrome.userExitFullScreen();
 			return true;
 		}
 
@@ -284,7 +304,7 @@ public class WebBrowserFragment extends MainActivityFragment
 			FermataChromeClient chrome = v.getWebChromeClient();
 			if (chrome == null) return false;
 			if (id == R.id.fullscreen) chrome.enterFullScreen();
-			else chrome.exitFullScreen();
+			else chrome.userExitFullScreen();
 			return true;
 		}
 

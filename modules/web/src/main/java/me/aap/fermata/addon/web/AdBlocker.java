@@ -50,7 +50,17 @@ public final class AdBlocker {
 			"popunderjs.com", "pushame.com", "notix.io", "clickaine.com", "adsco.re",
 			"syndication.exoclick.com", "mondiad.com", "richpush.co", "monetag.com",
 			"galaksion.com", "clickadilla.com", "evadav.com", "pushground.com", "go.oclasrv.com", "yllix.com", "ad4game.com", "zedo.com",
-			"admixer.net", "tapad.com", "bttrack.com", "trafficstars.com", "tsyndicate.com"
+			"admixer.net", "tapad.com", "bttrack.com", "trafficstars.com", "tsyndicate.com",
+			// More ad networks, pop-up / redirect networks and ad-supporting trackers
+			"adsymptotic.com", "adhigh.net", "bidr.io", "connectad.io", "gumgum.com", "undertone.com",
+			"nativeads.com", "adspyglass.com", "ad.gt", "jads.co", "trafficforce.com", "traffichaus.com",
+			"adsession.com", "pushnami.com", "ads-twitter.com", "ads.linkedin.com", "ads.yahoo.com",
+			"adtival.network", "adxpansion.com", "adk2.co", "ad-delivery.net", "adnium.com", "adspeed.net",
+			"bannerflow.com", "betweendigital.com", "clickio.com", "dable.io", "inmobi.com", "kargo.com",
+			"media.net", "mediavine.com", "minutemedia.com", "onetag-sys.com", "primis.tech",
+			"revive-adserver.net", "seedtag.com", "snigelweb.com", "streamrail.com", "tremorhub.com",
+			"unrulymedia.com", "vidazoo.com", "adinplay.com", "adsupply.com", "aralego.com", "dtscout.com",
+			"hdbcdn.com", "lnkr.us", "mcuhs.com", "tubecorporate.com", "wpadmngr.com", "xml-v4.com"
 	));
 
 	/** Third-party URLs matching this are blocked even if the host isn't listed. */
@@ -303,7 +313,9 @@ public final class AdBlocker {
 			    '[data-ad-slot],[data-google-query-id],iframe[src*="doubleclick.net"],' +
 			    'iframe[src*="googlesyndication.com"],iframe[src*="adsterra"],iframe[src*="exoclick"],' +
 			    '.ad-banner,.adsbox,.ad-slot,.advert,.advertisement,#ad-banner,#ad_banner,' +
-			    'a[href*="doubleclick.net"],a[href*="googleadservices.com"]{display:none!important}';
+			    'a[href*="doubleclick.net"],a[href*="googleadservices.com"],' +
+			    '[id^="google_ads"],[id^="aswift_"],[class*="popunder"],[class*="pop-under"],[id*="popunder"],' +
+			    '[class*="ad-container"],[class*="adContainer"],[class*="sponsored-ad"]{display:none!important}';
 			  var st = document.createElement('style');
 			  st.textContent = css;
 			  (document.head || document.documentElement).appendChild(st);

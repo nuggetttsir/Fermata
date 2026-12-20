@@ -108,7 +108,10 @@ public class FermataWebView extends WebView
 		s.setLoadWithOverviewMode(true);
 		s.setJavaScriptEnabled(true);
 		s.setMediaPlaybackRequiresUserGesture(false);
-		s.setJavaScriptCanOpenWindowsAutomatically(true);
+		// The web browser tab never lets a page open windows by itself (pop-ups); a window that the user
+		// asks for with a tap is handled in FermataChromeClient.onCreateWindow()
+		s.setJavaScriptCanOpenWindowsAutomatically(!isPlainBrowser());
+		s.setSupportMultipleWindows(isPlainBrowser());
 
 		addJavascriptInterface(createJsInterface(), FermataJsInterface.NAME);
 		if (webClient.adBlockSupported) addJavascriptInterface(new AdBlockJs(this), "FermataAdBlock");
@@ -228,7 +231,8 @@ public class FermataWebView extends WebView
 
 	/** Turns the ad blocker on/off according to the preference (web browser only, not YouTube). */
 	private void updateAdBlock(boolean reload) {
-		boolean on = (webClient != null) && webClient.adBlockSupported && addon.isAdBlock();
+		// The pop-up and ad blocker of the web browser tab is always on
+		boolean on = (webClient != null) && webClient.adBlockSupported;
 		if (on == adBlockOn) return;
 		adBlockOn = on;
 

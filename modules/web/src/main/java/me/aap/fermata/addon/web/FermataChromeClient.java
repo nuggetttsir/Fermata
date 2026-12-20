@@ -10,6 +10,9 @@ import static me.aap.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED
 
 import android.Manifest;
 import android.content.Context;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.os.Message;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -19,7 +22,9 @@ import android.webkit.JsPromptResult;
 import android.webkit.JsResult;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 
@@ -48,6 +53,8 @@ public class FermataChromeClient extends WebChromeClient {
 	private CustomViewCallback customViewCallback;
 	private Promise<Void> fullScreenReq;
 	private long touchStamp;
+	/** The page that the user has left the full screen on: it is not entered again automatically. */
+	private volatile String userExitUrl;
 
 	public FermataChromeClient(FermataWebView web, ViewGroup fullScreenView) {
 		this.web = web;
@@ -63,6 +70,56 @@ public class FermataChromeClient extends WebChromeClient {
 		if (!web.isAdBlockOn() || web.hasRecentTouch()) return false;
 		if (beforeUnload) result.confirm(); // let the page go
 		else result.cancel();
+		return true;
+	}
+
+	/**
+	 * Every new window is a pop-up and is blocked. The only exception is a link that the user really
+	 * tapped (e.g. target=_blank): it is opened in this same tab.
+	 */
+	@Override
+	public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
+		if (!web.isAdBlockOn()) return false;
+
+		if (!isUserGesture || !web.hasRecentTrustedTap() || (resultMsg == null) ||
+				!(resultMsg.obj instanceof WebView.WebViewTransport transport)) {
+			Log.d("Pop-up window blocked");
+			return false;
+		}
+
+		WebView tmp = new WebView(view.getContext());
+		tmp.setWebViewClient(new WebViewClient() {
+			private boolean done;
+
+			private void open(String url) {
+				if (done) return;
+				done = true;
+
+				if ((url != null) && !url.isEmpty() && !"about:blank".equals(url)) {
+					Uri uri = Uri.parse(url);
+					String host = uri.getHost();
+					if ((host == null) || !AdBlocker.isBlockedHost(host.toLowerCase(java.util.Locale.ROOT))) {
+						web.markTrustedTap();
+						web.loadUrl(url);
+					}
+				}
+
+				tmp.post(tmp::destroy);
+			}
+
+			@Override
+			public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
+				open(request.getUrl().toString());
+				return true;
+			}
+
+			@Override
+			public void onPageStarted(WebView v, String url, Bitmap favicon) {
+				open(url);
+			}
+		});
+		transport.setWebView(tmp);
+		resultMsg.sendToTarget();
 		return true;
 	}
 
@@ -192,6 +249,7 @@ public class FermataChromeClient extends WebChromeClient {
 
 	@SuppressWarnings("UnusedReturnValue")
 	public FutureSupplier<Void> enterFullScreen() {
+		userExitUrl = null; // the user (or the app) wants the full screen again
 		if (isFullScreen()) return completedVoid();
 
 		Promise<Void> req;
@@ -210,6 +268,22 @@ public class FermataChromeClient extends WebChromeClient {
 		}
 
 		return req;
+	}
+
+	/**
+	 * The user has asked to leave the full screen (voice, back, button). The player must not put it
+	 * back by itself (e.g. when the video is resumed after the voice command) on the same page.
+	 */
+	public FutureSupplier<Void> userExitFullScreen() {
+		userExitUrl = web.getUrl();
+		return exitFullScreen();
+	}
+
+	/** False if the user has left the full screen on this page: don't enter it automatically. */
+	public boolean isAutoFullScreenAllowed() {
+		String u = userExitUrl;
+		if (u == null) return true;
+		return !u.equals(web.getUrl());
 	}
 
 	public FutureSupplier<Void> exitFullScreen() {

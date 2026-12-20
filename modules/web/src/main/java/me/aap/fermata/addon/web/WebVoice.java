@@ -21,10 +21,12 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import me.aap.fermata.ui.activity.MainActivityDelegate;
+import me.aap.fermata.ui.activity.TabVoiceCommand;
 import me.aap.utils.log.Log;
 
 /**
@@ -356,11 +358,98 @@ public final class WebVoice {
 	public static void control(FermataWebView web) {
 		listen(web, text -> {
 			Log.d("Voice command: ", text);
-			if (!run(web, text, false)) {
-				show(web, "Didn't understand: " + text, 4000);
-				speak(web, "Sorry, I didn't understand");
-			}
+			runText(web, text, false, null, t -> run(web, t, false));
 		});
+	}
+
+	// ---------------------------------------------------------------------------------------------
+	// Several commands in a row
+	// ---------------------------------------------------------------------------------------------
+
+	private static final Pattern CONNECTOR = Pattern.compile("\\s+(?:and then|then|and)\\s+");
+
+	/**
+	 * Runs what was said: one command or several, one after another ("pause and then scroll down",
+	 * "open cnn.com and search for weather"). A tab switch takes the rest of the sentence with it
+	 * (see {@link TabVoiceCommand}).
+	 *
+	 * @param extraKnown tells whether a text is one of the commands that only the caller knows (YouTube's)
+	 * @param single     runs one command; false if it's not a command
+	 */
+	public static void runText(FermataWebView web, String spoken, boolean youtube,
+														 Predicate<String> extraKnown, Predicate<String> single) {
+		String t = clean(spoken);
+		if (t.isEmpty()) return;
+		runParts(web, split(t, youtube, extraKnown), 0, single);
+	}
+
+	private static void runParts(FermataWebView web, List<String> parts, int i, Predicate<String> single) {
+		if (i >= parts.size()) return;
+		String p = parts.get(i);
+
+		if (!single.test(p)) {
+			show(web, "Didn't understand: " + p, 4000);
+			speak(web, "Sorry, I didn't understand");
+			return;
+		}
+
+		// Give this command time to take effect (a page to load...) before the next one
+		if (i + 1 < parts.size()) {
+			web.postDelayed(() -> afterLoad(web, () -> runParts(web, parts, i + 1, single), 0), 900);
+		}
+	}
+
+	private static void afterLoad(FermataWebView web, Runnable r, int n) {
+		if ((web.getProgress() >= 100) || (n >= 32)) web.postDelayed(r, 400);
+		else web.postDelayed(() -> afterLoad(web, r, n + 1), 250);
+	}
+
+	/**
+	 * Splits "a and b" only where both sides are commands, so that "search for cats and dogs" stays one.
+	 */
+	private static List<String> split(String t, boolean youtube, Predicate<String> extraKnown) {
+		List<String> out = new ArrayList<>();
+		// A tab switch takes everything that follows
+		if (TabVoiceCommand.parse(t) != null) {
+			out.add(t);
+			return out;
+		}
+
+		Matcher m = CONNECTOR.matcher(t);
+		while (m.find()) {
+			String left = t.substring(0, m.start()).trim();
+			String right = t.substring(m.end()).trim();
+			if (left.isEmpty() || right.isEmpty()) continue;
+			if (isKnown(left, youtube, extraKnown) && isKnown(right, youtube, extraKnown)) {
+				out.add(left);
+				out.addAll(split(right, youtube, extraKnown));
+				return out;
+			}
+		}
+
+		out.add(t);
+		return out;
+	}
+
+	/** Tells whether the (cleaned) text is a command that run() or the caller handles. */
+	private static boolean isKnown(String t, boolean youtube, Predicate<String> extraKnown) {
+		if ((extraKnown != null) && extraKnown.test(t)) return true;
+		if (TabVoiceCommand.parse(t) != null) return true;
+		return STOP_READING.matcher(t).matches() || READ_HEADLINES.matcher(t).matches() ||
+				READ_TITLE.matcher(t).matches() || READ_PAGE.matcher(t).matches() ||
+				BOOKMARK_ADD.matcher(t).matches() || BOOKMARK_REMOVE.matcher(t).matches() ||
+				BOOKMARK_LIST.matcher(t).matches() || BOOKMARK_OPEN.matcher(t).matches() ||
+				HISTORY_LIST.matcher(t).matches() || PREV_PAGE.matcher(t).matches() ||
+				HISTORY_GOTO.matcher(t).matches() || PAUSE.matcher(t).matches() ||
+				PLAY.matcher(t).matches() || FORWARD.matcher(t).matches() ||
+				BACKWARD.matcher(t).matches() || SPEED.matcher(t).matches() ||
+				SPEED_NORMAL.matcher(t).matches() || SPEED_DOUBLE.matcher(t).matches() ||
+				VOL_UP.matcher(t).matches() || VOL_DOWN.matcher(t).matches() ||
+				MUTE.matcher(t).matches() || UNMUTE.matcher(t).matches() ||
+				EXIT_FULLSCREEN.matcher(t).matches() || FULLSCREEN.matcher(t).matches() ||
+				SCROLL.matcher(t).matches() || RELOAD.matcher(t).matches() ||
+				(!youtube && (SEARCH.matcher(t).matches() || OPEN.matcher(t).matches() ||
+						CLICK.matcher(t).matches()));
 	}
 
 	/** Listens and types what is said into the selected text field. */
@@ -435,6 +524,9 @@ public final class WebVoice {
 		if (t.isEmpty()) return false;
 		Matcher m;
 
+		// "YouTube tab", "Browser tab", "Internet tab" (+ whatever is said after them)
+		if (TabVoiceCommand.run(MainActivityDelegate.get(web.getContext()), t)) return true;
+
 		if (STOP_READING.matcher(t).matches() || (STOP_ANY.matcher(t).matches() && WebSpeech.isSpeaking())) {
 			WebSpeech.stop();
 			return true;
@@ -505,7 +597,8 @@ public final class WebVoice {
 			volume(web, AudioManager.ADJUST_UNMUTE);
 		} else if (EXIT_FULLSCREEN.matcher(t).matches()) {
 			FermataChromeClient c = web.getWebChromeClient();
-			if ((c != null) && c.isFullScreen()) c.exitFullScreen();
+			// The user's choice: the player must not put the full screen back by itself
+			if ((c != null) && c.isFullScreen()) c.userExitFullScreen();
 			else web.evaluateJavascript("if (document.fullscreenElement) document.exitFullscreen();", null);
 		} else if (FULLSCREEN.matcher(t).matches()) {
 			fullScreen(web, youtube);
@@ -517,6 +610,7 @@ public final class WebVoice {
 		} else if (!youtube && (m = SEARCH.matcher(t)).matches()) {
 			String q = (m.group(1) == null) ? "" : m.group(1).trim();
 			if (q.isEmpty()) say(web, "Say what to search for");
+			else if (t.startsWith("search")) siteSearch(web, q, true); // the search bar of this site, or Google
 			else web.loadUrl(SEARCH_URL + Uri.encode(q));
 		} else if (!youtube && (m = OPEN.matcher(t)).matches()) {
 			open(web, m.group(1).trim());
@@ -698,6 +792,145 @@ public final class WebVoice {
 		} else {
 			click(web, arg, true);
 		}
+	}
+
+	/**
+	 * Finds the search field of the page (or a search button / icon that opens it), types the words and
+	 * searches. If the page has none, searches Google.
+	 */
+	private static final String SITE_SEARCH_JS = """
+			(function (text, allowOpen) {
+			  function vis(el) {
+			    if (!el || !el.getClientRects().length) return false;
+			    var r = el.getBoundingClientRect();
+			    if (r.width < 20 || r.height < 10) return false;
+			    if (r.bottom <= 0 || r.top >= innerHeight || r.right <= 0 || r.left >= innerWidth) return false;
+			    var cs = getComputedStyle(el);
+			    return cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity) > 0.1;
+			  }
+			  function meta(el) {
+			    return [el.type, el.name, el.id, (typeof el.className === 'string') ? el.className : '',
+			      el.getAttribute('aria-label'), el.getAttribute('placeholder'), el.getAttribute('role'),
+			      el.getAttribute('title'), el.getAttribute('data-testid')].join(' ').toLowerCase();
+			  }
+			  function findInput() {
+			    var list = document.querySelectorAll('input,textarea,[contenteditable=true],[role=searchbox]');
+			    var best = null, bestScore = 0, bestTop = 0;
+			    for (var i = 0; i < list.length; i++) {
+			      var el = list[i];
+			      if (el.disabled || el.readOnly || !vis(el)) continue;
+			      if (el.id && el.id.indexOf('__fermata') === 0) continue;
+			      var t = (el.type || '').toLowerCase();
+			      if (el.tagName === 'INPUT' && ['text', 'search', 'url', ''].indexOf(t) < 0) continue;
+			      var m = meta(el), n = (el.name || '').toLowerCase(), s = 0;
+			      if (t === 'search') s += 5;
+			      if ((el.getAttribute('role') || '').toLowerCase() === 'searchbox') s += 5;
+			      if (m.indexOf('search') >= 0) s += 4;
+			      if (['q', 's', 'query', 'keyword', 'keywords', 'k', 'term', 'text'].indexOf(n) >= 0) s += 3;
+			      if (el.closest && el.closest('[role=search]')) s += 3;
+			      var f = el.form;
+			      if (f && ((f.action || '').toLowerCase().indexOf('search') >= 0 ||
+			          (f.getAttribute('role') || '') === 'search')) s += 3;
+			      if (s === 0) continue;
+			      var top = el.getBoundingClientRect().top;
+			      if (s > bestScore || (s === bestScore && top < bestTop)) { best = el; bestScore = s; bestTop = top; }
+			    }
+			    return best;
+			  }
+			  function findOpener() {
+			    var list = document.querySelectorAll('button,[role=button],a,[aria-label],[title],i,span,div');
+			    var best = null;
+			    for (var i = 0; i < list.length && i < 1500; i++) {
+			      var el = list[i];
+			      if (el.tagName === 'INPUT' || !vis(el)) continue;
+			      var txt = (el.textContent || '').trim();
+			      if (txt.length > 24) continue;
+			      var m = meta(el) + ' ' + txt.toLowerCase();
+			      if (m.indexOf('search') < 0) continue;
+			      if (el.tagName === 'DIV' || el.tagName === 'SPAN' || el.tagName === 'I') {
+			        if (el.children.length > 2) continue;
+			      }
+			      var tag = el.tagName;
+			      if (tag === 'BUTTON' || tag === 'A' || (el.getAttribute('role') || '') === 'button') return el;
+			      if (!best) best = el;
+			    }
+			    return best;
+			  }
+			  function setText(el, v) {
+			    try { el.focus(); } catch (e) {}
+			    if (el.isContentEditable) {
+			      document.execCommand('selectAll', false, null);
+			      if (!document.execCommand('insertText', false, v)) {
+			        el.textContent = v;
+			        el.dispatchEvent(new InputEvent('input', {bubbles: true, data: v, inputType: 'insertText'}));
+			      }
+			      return;
+			    }
+			    var proto = (el.tagName === 'TEXTAREA') ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+			    var set = Object.getOwnPropertyDescriptor(proto, 'value').set;
+			    set.call(el, v);
+			    el.dispatchEvent(new InputEvent('input', {bubbles: true, data: v, inputType: 'insertText'}));
+			    el.dispatchEvent(new Event('change', {bubbles: true}));
+			    try { el.setSelectionRange(v.length, v.length); } catch (e) {}
+			  }
+			  function key(el, type) {
+			    el.dispatchEvent(new KeyboardEvent(type,
+			      {key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true}));
+			  }
+			  function findButton(el) {
+			    var root = el.closest('form') || el.parentElement;
+			    for (var d = 0; d < 3 && root; d++, root = root.parentElement) {
+			      var bs = root.querySelectorAll('button,[role=button],input[type=submit],input[type=image],a');
+			      for (var i = 0; i < bs.length; i++) {
+			        var b = bs[i];
+			        if (b === el || !vis(b)) continue;
+			        var m = meta(b) + ' ' + (b.textContent || '').toLowerCase();
+			        if (m.indexOf('search') >= 0 || (b.type || '').toLowerCase() === 'submit') return b;
+			      }
+			    }
+			    return null;
+			  }
+			  function submit(el) {
+			    var f = el.form;
+			    if (f) {
+			      try { if (f.requestSubmit) f.requestSubmit(); else f.submit(); return; }
+			      catch (e) { try { f.submit(); return; } catch (e2) {} }
+			    }
+			    var b = findButton(el);
+			    key(el, 'keydown'); key(el, 'keypress'); key(el, 'keyup');
+			    if (b) setTimeout(function () { try { b.click(); } catch (e) {} }, 250);
+			  }
+
+			  var inp = findInput();
+			  if (inp) {
+			    setText(inp, text);
+			    setTimeout(function () { submit(inp); }, 250);
+			    return 'typed';
+			  }
+			  if (allowOpen) {
+			    var o = findOpener();
+			    if (o) { try { o.click(); } catch (e) {} return 'opened'; }
+			  }
+			  return 'none';
+			})(__TEXT__, __OPEN__);
+			""";
+
+	/** "Search ...": types the words in the search bar of the site (opening it if needed), or else searches Google. */
+	private static void siteSearch(FermataWebView web, String q, boolean allowOpen) {
+		web.markTrustedTap(); // the search may take the page to another address
+		web.evaluateJavascript(SITE_SEARCH_JS.replace("__TEXT__", JSONObject.quote(q))
+				.replace("__OPEN__", String.valueOf(allowOpen)), r -> {
+			String res = jsString(r);
+
+			if ("typed".equals(res)) {
+				say(web, "Searching for " + q, 2500);
+			} else if ("opened".equals(res)) {
+				web.postDelayed(() -> siteSearch(web, q, false), 900); // let the search bar open
+			} else {
+				say(web, "No search bar here, searching Google for " + q, 3000);
+				web.loadUrl(SEARCH_URL + Uri.encode(q));
+			}
+		});
 	}
 
 	/** Taps the link or button that best matches the words; if there's none, optionally searches for them. */
