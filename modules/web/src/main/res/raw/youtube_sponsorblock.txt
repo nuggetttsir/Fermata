@@ -13,6 +13,9 @@
     pendingKey: null,
     segments: [],
     highlight: null,
+    markers: [],
+    markersId: 0,
+    barKey: null,
     lastSkipKey: null,
     lastSkipped: null,
     ignored: new Set(),
@@ -31,6 +34,81 @@
     filler: 'filler'
   };
 
+  // The colors of the segment markers on the progress bar (same as in the SponsorBlock extension)
+  const COLORS = {
+    sponsor: '#00d400',
+    selfpromo: '#ffff00',
+    interaction: '#cc00ff',
+    intro: '#00ffff',
+    outro: '#0202ed',
+    preview: '#008fd6',
+    hook: '#395699',
+    music_offtopic: '#ff9900',
+    filler: '#7300ff',
+    poi_highlight: '#ff1684'
+  };
+  const BAR_ID = 'fermata-sb-bar';
+
+  function removeBar() {
+    const bar = document.getElementById(BAR_ID);
+    if (bar) bar.remove();
+    state.barKey = null;
+  }
+
+  /** Draws the segments (and the highlight) as colored marks along the bottom edge of the player. */
+  function renderMarkers() {
+    const video = document.querySelector('video');
+    const duration = video ? video.duration : NaN;
+
+    if (!state.config.markers || !state.videoId || !video || !Number.isFinite(duration) ||
+      (duration <= 0) || ((state.markers.length === 0) && (state.highlight == null))) {
+      removeBar();
+      return;
+    }
+
+    const host = video.closest('#movie_player, .html5-video-player') || video.parentElement;
+    if (!host) {
+      removeBar();
+      return;
+    }
+
+    const key = [state.videoId, state.markersId, Math.round(duration)].join(':');
+    let bar = document.getElementById(BAR_ID);
+    if (bar && (bar.parentElement === host) && (state.barKey === key)) return;
+    if (bar) bar.remove();
+
+    if (window.getComputedStyle(host).position === 'static') host.style.position = 'relative';
+
+    bar = document.createElement('div');
+    bar.id = BAR_ID;
+    bar.style.cssText = 'position:absolute;left:0;right:0;bottom:0;height:4px;' +
+      'pointer-events:none;z-index:60;';
+
+    for (const m of state.markers) {
+      const start = Math.max(0, Math.min(m.start, duration));
+      const end = Math.max(0, Math.min(m.end, duration));
+      if (end <= start) continue;
+
+      const seg = document.createElement('div');
+      seg.style.cssText = 'position:absolute;top:0;height:100%;min-width:2px;opacity:0.9;' +
+        'left:' + (start / duration * 100) + '%;' +
+        'width:' + ((end - start) / duration * 100) + '%;' +
+        'background:' + (COLORS[m.category] || '#ffffff') + ';';
+      bar.appendChild(seg);
+    }
+
+    if (state.highlight != null) {
+      const mark = document.createElement('div');
+      mark.style.cssText = 'position:absolute;bottom:0;width:4px;height:12px;margin-left:-2px;' +
+        'left:' + (Math.min(state.highlight, duration) / duration * 100) + '%;' +
+        'background:' + COLORS.poi_highlight + ';';
+      bar.appendChild(mark);
+    }
+
+    host.appendChild(bar);
+    state.barKey = key;
+  }
+
   function announce(category) {
     if (!state.config.announce) return;
     const text = 'Skipped ' + (LABELS[category] || 'segment');
@@ -48,9 +126,12 @@
     state.pendingKey = null;
     state.segments = [];
     state.highlight = null;
+    state.markers = [];
+    state.markersId++;
     state.lastSkipKey = null;
     state.lastSkipped = null;
     state.ignored = new Set();
+    removeBar();
   }
 
   function isVideoId(id) {
@@ -123,6 +204,25 @@
     return null;
   }
 
+  /** The segments as they are, without merging, so that each keeps its category (for the markers). */
+  function markersFrom(data) {
+    const result = [];
+
+    for (const entry of data) {
+      const segment = entry && entry.segment;
+      if (!Array.isArray(segment) || (segment.length < 2)) continue;
+      if (entry.actionType && (entry.actionType !== 'skip')) continue;
+
+      const start = Number(segment[0]);
+      const end = Number(segment[1]);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || (end <= start)) continue;
+
+      result.push({start, end, category: entry.category || ''});
+    }
+
+    return result;
+  }
+
   function normalizeSegments(data) {
     const normalized = [];
 
@@ -174,6 +274,7 @@
     state.loadedKey = null;
     state.segments = [];
     state.highlight = null;
+    state.markers = [];
 
     if (!isActive()) {
       state.pendingKey = null;
@@ -196,6 +297,8 @@
         const list = segmentsForVideo(await response.json(), videoId);
         state.segments = normalizeSegments(list);
         state.highlight = highlightFrom(list);
+        state.markers = markersFrom(list);
+        state.markersId++;
         state.loadedKey = key;
       } else {
         console.debug('SponsorBlock request failed', response.status);
@@ -243,6 +346,8 @@
       state.pendingKey = null;
       state.segments = [];
       state.highlight = null;
+      state.markers = [];
+      state.markersId++;
       state.lastSkipKey = null;
       state.lastSkipped = null;
       state.ignored = new Set();
@@ -250,6 +355,7 @@
 
     if (videoId) loadSegments(videoId);
     skipIfNeeded(document.querySelector('video'));
+    renderMarkers();
   }
 
   function startTicker() {
@@ -272,6 +378,7 @@
         tick();
       } else {
         stopTicker();
+        removeBar();
       }
     },
     tick,
@@ -322,6 +429,10 @@
 
   document.addEventListener('timeupdate', (event) => {
     if (event.target && (event.target.tagName === 'VIDEO')) skipIfNeeded(event.target);
+  }, true);
+
+  document.addEventListener('durationchange', (event) => {
+    if (event.target && (event.target.tagName === 'VIDEO')) setTimeout(tick, 0);
   }, true);
 
   document.addEventListener('seeking', (event) => {
