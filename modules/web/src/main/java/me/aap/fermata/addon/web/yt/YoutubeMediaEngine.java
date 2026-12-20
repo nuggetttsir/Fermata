@@ -18,6 +18,7 @@ import androidx.media.AudioFocusRequestCompat;
 import com.google.android.play.core.splitcompat.SplitCompat;
 
 import me.aap.fermata.BuildConfig;
+import me.aap.fermata.addon.web.FermataWebView;
 import me.aap.fermata.addon.web.R;
 import me.aap.fermata.addon.web.yt.YoutubeAddon.VideoScale;
 import me.aap.fermata.media.engine.MediaEngine;
@@ -76,7 +77,8 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 	void playing(String url) {
 		// A video reopened paused while something else is playing (e.g. music in Fermata): leave that
 		// playback alone and only pause the video, which then plays when it's started from the page
-		if (web.isReopeningPaused() && cb.isPlaying() && (cb.getEngine() != this)) {
+		boolean reopenedPaused = web.isReopeningPaused();
+		if (reopenedPaused && cb.isPlaying() && (cb.getEngine() != this)) {
 			web.videoPlaying();
 			return;
 		}
@@ -99,6 +101,9 @@ class YoutubeMediaEngine implements MediaEngine, OverlayMenu.SelectionHandler {
 		}
 		cb.setEngine(this);
 		cb.onEngineStarted(this);
+		// YouTube and the web browser tab never play at the same time: while a video plays here, it
+		// owns the audio and the volume control. A video reopened paused is only briefly "playing".
+		if (!reopenedPaused) FermataWebView.pauseWebAudio();
 		web.videoPlaying();
 	}
 
