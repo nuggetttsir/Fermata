@@ -60,7 +60,21 @@ public final class AdBlocker {
 			"media.net", "mediavine.com", "minutemedia.com", "onetag-sys.com", "primis.tech",
 			"revive-adserver.net", "seedtag.com", "snigelweb.com", "streamrail.com", "tremorhub.com",
 			"unrulymedia.com", "vidazoo.com", "adinplay.com", "adsupply.com", "aralego.com", "dtscout.com",
-			"hdbcdn.com", "lnkr.us", "mcuhs.com", "tubecorporate.com", "wpadmngr.com", "xml-v4.com"
+			"hdbcdn.com", "lnkr.us", "mcuhs.com", "tubecorporate.com", "wpadmngr.com", "xml-v4.com",
+			// Adsterra / PropellerAds / ExoClick families: the pop-up and redirect domains that most
+			// streaming sites use (their names change often, so these are only the common ones)
+			"profitablegatecpm.com", "highperformanceformat.com", "effectivegatecpm.com",
+			"profitablecpmrate.com", "effectiveratecpm.com", "highperformancedisplayformat.com",
+			"profitableratecpm.com", "propellerclick.com", "propellerpops.com", "pemsrv.com",
+			"popadscdn.net", "richads.com", "revenuehits.com", "adnow.com", "cpmstar.com",
+			// More display / native / recommendation networks
+			"adblade.com", "adbrite.com", "buysellads.com", "carbonads.com", "carbonads.net",
+			"adzerk.net", "yieldlab.net", "improvedigital.com", "appnexus.com", "adition.com",
+			"emxdgt.com", "sonobi.com", "gammaplatform.com", "ligatus.com", "plista.com",
+			"bidtheatre.com", "adnami.io", "adkernel.com", "rtbhouse.com", "adscale.de",
+			// Mobile ad SDK networks
+			"adcolony.com", "applovin.com", "vungle.com", "chartboost.com", "tapjoy.com",
+			"smaato.net", "mopub.com", "supersonicads.com", "ironsrc.com", "startappservice.com"
 	));
 
 	/** Third-party URLs matching this are blocked even if the host isn't listed. */
@@ -68,6 +82,14 @@ public final class AdBlocker {
 			"(?i)(/pagead/|/adserver[/.?_-]|/ad[sx]?/(banner|serve|click|view)|[/._-](popunder|popads|"
 					+ "clickunder|adsbygoogle)[/._?-]|[?&](popunder|clickunder)=|/prebid[./-]|/vast[/._?-]"
 					+ "(tag|ad)|/ads\\.js|/adframe\\.|/ad-?block-?detect)");
+
+	/**
+	 * Third-party hosts that are named like an ad server (ads.example.com, adserver3.example.net...).
+	 * It needs a registrable domain after the label, so a site that is itself called "ad.nl" isn't hit.
+	 */
+	private static final Pattern AD_HOST = Pattern.compile(
+			"^(ads?[0-9]*|adserver[0-9]*|adservice[0-9]*|adsrv[0-9]*|adsvr[0-9]*|popunder|popads?)"
+					+ "[.][a-z0-9-]+[.][a-z0-9.-]+$");
 
 	/** Schemes that may be opened from the page. Anything else (intent:, market:...) is blocked. */
 	private static final Set<String> WEB_SCHEMES = new HashSet<>(Arrays.asList(
@@ -91,7 +113,7 @@ public final class AdBlocker {
 		if (isBlockedHost(host)) return true;
 
 		boolean thirdParty = (pageHost != null) && !registrableDomain(host).equals(registrableDomain(pageHost));
-		return thirdParty && AD_URL.matcher(uri.toString()).find();
+		return thirdParty && (AD_HOST.matcher(host).matches() || AD_URL.matcher(uri.toString()).find());
 	}
 
 	public static boolean isBlockedHost(String host) {
@@ -170,6 +192,29 @@ public final class AdBlocker {
 			  try {
 			    Object.defineProperty(window, 'open', {value: stub, writable: false, configurable: false});
 			  } catch (e) { window.open = stub; }
+
+			  // 1b. Pop-under trick: right after your tap on "play" a script makes a link to another site and
+			  // clicks it by itself. A page has no reason to click a link to another site for you.
+			  function isForeignLink(a) {
+			    try {
+			      if (!a || !a.hostname || a.hostname === location.hostname) return false;
+			      if (a.hasAttribute('download')) return false;
+			      return a.protocol === 'http:' || a.protocol === 'https:';
+			    } catch (e) { return false; }
+			  }
+			  try {
+			    var origClick = HTMLAnchorElement.prototype.click;
+			    HTMLAnchorElement.prototype.click = function () {
+			      if (isForeignLink(this)) return;
+			      return origClick.apply(this, arguments);
+			    };
+			    var origDispatch = EventTarget.prototype.dispatchEvent;
+			    EventTarget.prototype.dispatchEvent = function (ev) {
+			      if (ev && ev.type === 'click' && !ev.isTrusted && (this instanceof HTMLAnchorElement) &&
+			        isForeignLink(this)) return false;
+			      return origDispatch.apply(this, arguments);
+			    };
+			  } catch (e) {}
 
 			  // 2. Click-hijacking: invisible full-page link/iframe on top of the player.
 			  function alphaOf(c) {
@@ -252,7 +297,7 @@ public final class AdBlocker {
 			  try {
 			    if (window.Notification) Notification.requestPermission = function () { return Promise.resolve('denied'); };
 			  } catch (e) {}
-			  var KEEP_RE = /cookie|consent|gdpr|privacy|captcha|turnstile|challenge|cloudflare|cf-|age-?gate|login|log-in|signin|sign-in|player|video|chat|cart|checkout|payment|search|menu|nav|toast|snackbar/i;
+			  var KEEP_RE = /cookie|consent|gdpr|privacy|captcha|turnstile|challenge|cloudflare|cf-|age-?gate|login|log-in|signin|sign-in|player|video|chat|cart|checkout|payment|search|menu|nav|toast|snackbar|load(ing|er)|spinner|preload|splash|lightbox|error|settings|quality|subtitle|caption|episode|resume|continue|still-?watching/i;
 			  var POPUP_RE = /(^|[^a-z])(pop-?up|pop-?under|modal|overlay|interstitial|advert|adv|ads?|promo|sponsor|subscribe|newsletter|notification|push|install|offer|giveaway|banner)([^a-z]|$)/i;
 			  function hostOf(u) { try { return new URL(u, location.href).hostname; } catch (e) { return ''; } }
 			  function zOf(cs) { var z = parseInt(cs.zIndex, 10); return isNaN(z) ? 0 : z; }
@@ -315,7 +360,10 @@ public final class AdBlocker {
 			    '.ad-banner,.adsbox,.ad-slot,.advert,.advertisement,#ad-banner,#ad_banner,' +
 			    'a[href*="doubleclick.net"],a[href*="googleadservices.com"],' +
 			    '[id^="google_ads"],[id^="aswift_"],[class*="popunder"],[class*="pop-under"],[id*="popunder"],' +
-			    '[class*="ad-container"],[class*="adContainer"],[class*="sponsored-ad"]{display:none!important}';
+			    '[class*="ad-container"],[class*="adContainer"],[class*="sponsored-ad"],' +
+			    '[id^="taboola-"],[id^="mgid_"],.OUTBRAIN,[data-widget-id^="mgid"],' +
+			    'iframe[src*="popads"],iframe[src*="propeller"],iframe[src*="profitablegatecpm"],' +
+			    'iframe[src*="highperformanceformat"],iframe[src*="effectivegatecpm"]{display:none!important}';
 			  var st = document.createElement('style');
 			  st.textContent = css;
 			  (document.head || document.documentElement).appendChild(st);
