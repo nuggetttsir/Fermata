@@ -397,6 +397,10 @@ public class MainActivityDelegate extends ActivityDelegate
 		checkMirroringMode(true);
 		if (AUTO && getAppActivity().isCarActivity())
 			getMediaServiceBinder().getMediaSessionCallback().onCarScreenShown();
+		// While the app is shown in the car, on any screen, keep receiving the car's buttons even when
+		// nothing is playing, so that the one set to "Activate voice control" always works
+		if (isCarActivity())
+			getMediaServiceBinder().getMediaSessionCallback().setKeepSessionActive(true);
 		for (FermataAddon addon : AddonManager.get().getAddons()) {
 			if (addon instanceof FermataActivityAddon)
 				((FermataActivityAddon) addon).onActivityResume(this);
@@ -407,6 +411,9 @@ public class MainActivityDelegate extends ActivityDelegate
 	protected void onActivityPause() {
 		super.onActivityPause();
 		closeGrid();
+		// The car screen is released when it's left (onCarScreenLeft), mirroring has no such event
+		if (isCarActivity() && !(AUTO && getAppActivity().isCarActivity()))
+			getMediaServiceBinder().getMediaSessionCallback().setKeepSessionActive(false);
 		for (FermataAddon addon : AddonManager.get().getAddons()) {
 			if (addon instanceof FermataActivityAddon)
 				((FermataActivityAddon) addon).onActivityPause(this);
