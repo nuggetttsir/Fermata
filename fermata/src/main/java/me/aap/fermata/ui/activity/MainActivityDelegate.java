@@ -33,6 +33,9 @@ import static me.aap.utils.ui.UiUtils.showAlert;
 import static me.aap.utils.ui.UiUtils.toIntPx;
 import static me.aap.utils.ui.activity.ActivityListener.FRAGMENT_CONTENT_CHANGED;
 
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import android.graphics.drawable.GradientDrawable;
 import android.Manifest;
 import android.Manifest.permission;
 import android.app.Activity;
@@ -171,6 +174,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	private boolean videoMode;
 	private int brightness = 255;
 	private SpeechListener speechListener;
+	private GridOverlay gridOverlay;
 	private VoiceCommandHandler voiceCommandHandler;
 
 	public MainActivityDelegate(AppActivity activity, FermataServiceUiBinder binder) {
@@ -402,6 +406,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	@Override
 	protected void onActivityPause() {
 		super.onActivityPause();
+		closeGrid();
 		for (FermataAddon addon : AddonManager.get().getAddons()) {
 			if (addon instanceof FermataActivityAddon)
 				((FermataActivityAddon) addon).onActivityPause(this);
@@ -411,6 +416,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	@Override
 	public void onActivityDestroy() {
 		super.onActivityDestroy();
+		closeGrid();
 		handler.close();
 		getMediaServiceBinder().getMediaSessionCallback().removeAssistant(this);
 		getPrefs().removeBroadcastListener(this);
@@ -820,6 +826,19 @@ public class MainActivityDelegate extends ActivityDelegate
 		return findViewById(R.id.tool_menu);
 	}
 
+	private void closeGrid() {
+		if (gridOverlay != null) gridOverlay.close();
+		gridOverlay = null;
+	}
+
+	private void openGrid(List<String> cmd, String lang) {
+		closeGrid();
+		if (getAppActivity().getWindow().getDecorView() instanceof ViewGroup root) {
+			gridOverlay = new GridOverlay(this, getContext(), root);
+			gridOverlay.open(cmd, lang);
+		}
+	}
+
 	public void startVoiceAssistant() {
 		ActivityFragment f = getActiveFragment();
 		if (!(f instanceof MainActivityFragment) || !((MainActivityFragment) f).startVoiceAssistant())
@@ -877,6 +896,7 @@ public class MainActivityDelegate extends ActivityDelegate
 			Log.e(err, "Failed to request RECORD_AUDIO permission");
 			showAlert(getContext(), R.string.err_no_audio_record_perm);
 		}).then(v -> {
+			closeGrid();
 			if (speechListener != null) speechListener.destroy();
 			Promise<List<String>> p = new Promise<>();
 			String lang = (locale == null) ? getPrefs().getVoiceControlLang(this) : locale;
@@ -1267,6 +1287,7 @@ public class MainActivityDelegate extends ActivityDelegate
 		private Intent intent;
 		private long startTime;
 		private boolean menuShown;
+		private View banner;
 
 		private SpeechListener(Promise<List<String>> promise, boolean textInput) {
 			this.promise = promise;
@@ -1295,6 +1316,7 @@ public class MainActivityDelegate extends ActivityDelegate
 		}
 
 		void destroy() {
+			removeBanner();
 			MediaSessionCallback cb = getMediaSessionCallback();
 			PlaybackStateCompat state = cb.getPlaybackState();
 			if ((playbackState != null) && (state.getState() == PlaybackStateCompat.STATE_PAUSED)) {
@@ -1312,52 +1334,67 @@ public class MainActivityDelegate extends ActivityDelegate
 		public void onReadyForSpeech(Bundle params) {
 			if (menuShown) return; // listening was restarted, the menu is still there
 			menuShown = true;
-			getContextMenu().show(b -> {
-				Context ctx = getContext();
-				DisplayMetrics dm = getResources().getDisplayMetrics();
-				int size = Math.min(dm.heightPixels, dm.widthPixels) / 3;
-				LinearLayoutCompat layout = new LinearLayoutCompat(ctx);
-				layout.setOrientation(LinearLayoutCompat.VERTICAL);
-				AppCompatImageView img = new AppCompatImageView(ctx);
-				TypedArray ta = ctx.getTheme()
-						.obtainStyledAttributes(new int[]{com.google.android.material.R.attr.colorOnSecondary});
-				int imgColor = ta.getColor(0, 0);
-				ta.recycle();
-				img.setMinimumWidth(size);
-				img.setMinimumHeight(size);
-				img.setImageResource(R.drawable.record_voice);
-				img.setImageTintList(ColorStateList.valueOf(imgColor));
-				text.setMaxLines(5);
-				text.setGravity(Gravity.CENTER);
-				text.setEllipsize(TextUtils.TruncateAt.MARQUEE);
-				ta = ctx.getTheme().obtainStyledAttributes(new int[]{android.R.attr.textColorSecondary});
-				text.setTextColor(ColorStateList.valueOf(ta.getColor(0, 0)));
-				ta.recycle();
-				text.setLayoutParams(new LinearLayoutCompat.LayoutParams(MATCH_PARENT, WRAP_CONTENT));
-				layout.setLayoutParams(new ConstraintLayout.LayoutParams(size, WRAP_CONTENT));
-				b.setView(layout);
-				b.setCloseHandlerHandler(m -> destroy());
-				layout.addView(img);
-				layout.addView(text);
-				tapOnceLaidOut(img);
+			showBanner();
+		}
 
-				if (textInput) {
-					int kbSize = size / 5;
-					int margin = toIntPx(getContext(), 1);
-					LinearLayoutCompat.LayoutParams lp = new LinearLayoutCompat.LayoutParams(kbSize, kbSize);
-					AppCompatImageView kb = new AppCompatImageView(ctx);
-					lp.gravity = Gravity.CENTER;
-					lp.setMargins(0, margin, 0, margin);
-					kb.setLayoutParams(lp);
-					kb.setImageResource(R.drawable.keyboard);
-					kb.setImageTintList(ColorStateList.valueOf(imgColor));
-					layout.setOnClickListener(v -> {
-						promise.completeExceptionally(new OperationCanceledException());
-						hideActiveMenu();
-					});
-					layout.addView(kb);
-				}
-			});
+		/** A small "listening" pill in the bottom left corner. */
+		private void showBanner() {
+			if (!(getAppActivity().getWindow().getDecorView() instanceof ViewGroup root)) return;
+			Context ctx = getContext();
+			int pad = toIntPx(ctx, 6);
+			int icon = toIntPx(ctx, 18);
+			LinearLayoutCompat layout = new LinearLayoutCompat(ctx);
+			layout.setOrientation(LinearLayoutCompat.HORIZONTAL);
+			layout.setGravity(Gravity.CENTER_VERTICAL);
+			layout.setPadding(pad, pad, pad, pad);
+			layout.setElevation(toIntPx(ctx, 16));
+			GradientDrawable bg = new GradientDrawable();
+			bg.setColor(0xCC000000);
+			bg.setCornerRadius(icon);
+			layout.setBackground(bg);
+			// Consumes touches, so that nothing underneath gets tapped
+			layout.setClickable(true);
+			AppCompatImageView img = new AppCompatImageView(ctx);
+			img.setImageResource(R.drawable.record_voice);
+			img.setImageTintList(ColorStateList.valueOf(0xFFFF6700));
+			layout.addView(img, new LinearLayoutCompat.LayoutParams(icon, icon));
+			text.setText("Listening");
+			text.setTextColor(0xFFFFFFFF);
+			text.setTextSize(12);
+			text.setSingleLine(true);
+			text.setEllipsize(TextUtils.TruncateAt.START);
+			text.setMaxWidth(getResources().getDisplayMetrics().widthPixels / 3);
+			text.setPadding(pad, 0, 0, 0);
+			layout.addView(text);
+
+			if (textInput) {
+				AppCompatImageView kb = new AppCompatImageView(ctx);
+				kb.setImageResource(R.drawable.keyboard);
+				kb.setImageTintList(ColorStateList.valueOf(0xFFFFFFFF));
+				LinearLayoutCompat.LayoutParams lp = new LinearLayoutCompat.LayoutParams(icon, icon);
+				lp.setMarginStart(pad);
+				layout.addView(kb, lp);
+				layout.setOnClickListener(v -> {
+					promise.completeExceptionally(new OperationCanceledException());
+					closeBanner();
+				});
+			}
+
+			FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT,
+					Gravity.BOTTOM | Gravity.START);
+			lp.setMargins(pad, pad, pad, pad);
+			root.addView(layout, lp);
+			banner = layout;
+			tapOnceLaidOut(img);
+		}
+
+		private void closeBanner() {
+			destroy();
+		}
+
+		private void removeBanner() {
+			if ((banner != null) && (banner.getParent() instanceof ViewGroup p)) p.removeView(banner);
+			banner = null;
 		}
 
 		/**
@@ -1400,8 +1437,14 @@ public class MainActivityDelegate extends ActivityDelegate
 		@Override
 		public void onResults(Bundle b) {
 			List<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+			if (!textInput && (r != null) && GridOverlay.isOpenCommand(r)) {
+				var lang = intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE);
+				destroy(); // also cancels the promise
+				openGrid(r, lang);
+				return;
+			}
 			if ((r != null) && !r.isEmpty()) text.setText(r.get(0));
-			postDelayed(MainActivityDelegate.this::hideActiveMenu, 1000);
+			postDelayed(this::closeBanner, 1000);
 			promise.complete(r);
 		}
 
@@ -1425,7 +1468,7 @@ public class MainActivityDelegate extends ActivityDelegate
 					} catch (Exception ex) {
 						Log.e(ex, "Failed to restart speech recognition");
 						promise.completeExceptionally(ex);
-						hideActiveMenu();
+						closeBanner();
 					}
 				}, 150);
 				return;
@@ -1434,7 +1477,7 @@ public class MainActivityDelegate extends ActivityDelegate
 			String msg = "Speech recognition failed with error code " + error;
 			Log.e(msg);
 			promise.completeExceptionally(new IOException(msg));
-			hideActiveMenu();
+			closeBanner();
 
 			if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
 				showAlert(getContext(), R.string.err_no_audio_record_perm);
