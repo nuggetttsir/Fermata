@@ -569,7 +569,9 @@ public final class WebVoice {
 			busy(web, true);
 			a.startSpeechRecognizer(null, false).main().onCompletion((q, err) -> {
 				busy(web, false);
-				if (err != null) {
+				if (err instanceof java.util.concurrent.CancellationException) {
+					show(web, "", 1); // replaced by the grid overlay
+				} else if (err != null) {
 					Log.e(err, "Speech recognition failed");
 					say(web, "Voice recognition failed");
 				} else if ((q == null) || q.isEmpty() || q.get(0).isBlank()) {
