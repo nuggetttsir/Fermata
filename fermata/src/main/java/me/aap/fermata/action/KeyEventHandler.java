@@ -56,7 +56,7 @@ public class KeyEventHandler {
 		var k = Key.get(code);
 		if (k == null) return defaultHandler.apply(code, event);
 
-		if (!k.isMedia() && (activity != null) && (activity.getCurrentFocus() instanceof EditText)) {
+		if (!k.isMedia() && !k.isVoiceButton() && (activity != null) && (activity.getCurrentFocus() instanceof EditText)) {
 			return defaultHandler.apply(code, event);
 		}
 

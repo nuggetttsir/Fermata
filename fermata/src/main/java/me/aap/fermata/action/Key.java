@@ -123,6 +123,14 @@ public enum Key {
 		return Action.get(getPrefs().getIntPref(longActionPref));
 	}
 
+	/** A key that isn't used for typing and is set to activate voice control. */
+	public boolean isVoiceButton() {
+		if (!isMedia() && (this != HEADSETHOOK) && (this != SEARCH)) return false;
+		return (getClickAction() == Action.ACTIVATE_VOICE_CTRL) ||
+				(getDblClickAction() == Action.ACTIVATE_VOICE_CTRL) ||
+				(getLongClickAction() == Action.ACTIVATE_VOICE_CTRL);
+	}
+
 	public int getCode() {
 		return code;
 	}
