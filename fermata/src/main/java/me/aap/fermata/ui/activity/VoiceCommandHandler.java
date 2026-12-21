@@ -220,19 +220,7 @@ class VoiceCommandHandler {
 				return true;
 			}
 
-			int fid = ID_NULL;
-			if (matches(lFolders, location)) fid = R.id.folders_fragment;
-			else if (matches(lFavorites, location)) fid = R.id.favorites_fragment;
-			else if (matches(lPlaylists, location)) fid = R.id.playlists_fragment;
-
-			if (fid == ID_NULL) {
-				if (amgr.hasAddon(R.id.tv_fragment) && matches(lTV, location)) fid = R.id.tv_fragment;
-				else if (amgr.hasAddon(R.id.youtube_fragment) && matches(lYoutube, location))
-					fid = R.id.youtube_fragment;
-				else if (amgr.hasAddon(R.id.web_browser_fragment) && matches(lBrowser, location))
-					fid = R.id.web_browser_fragment;
-			}
-
+			int fid = locationFragment(location, amgr);
 			if (fid == ID_NULL) return false;
 			activity.showFragment(fid);
 			searchInFragment(fid, vcmd, 0);
@@ -240,6 +228,77 @@ class VoiceCommandHandler {
 		}
 
 		return false;
+	}
+
+	/** @return the id of the fragment that the spoken location (folders, favorites, tv...) stands for */
+	@IdRes
+	private int locationFragment(String location, AddonManager amgr) {
+		if (matches(lFolders, location)) return R.id.folders_fragment;
+		if (matches(lFavorites, location)) return R.id.favorites_fragment;
+		if (matches(lPlaylists, location)) return R.id.playlists_fragment;
+		if (amgr.hasAddon(R.id.tv_fragment) && matches(lTV, location)) return R.id.tv_fragment;
+		if (amgr.hasAddon(R.id.youtube_fragment) && matches(lYoutube, location))
+			return R.id.youtube_fragment;
+		if (amgr.hasAddon(R.id.web_browser_fragment) && matches(lBrowser, location))
+			return R.id.web_browser_fragment;
+		return ID_NULL;
+	}
+
+	/**
+	 * The commands about the whole app that also make sense while the YouTube or the browser tab is
+	 * shown, where "play", "pause", "skip" and so on belong to the web page instead:
+	 * <ul>
+	 *   <li>"play favorites"</li>
+	 *   <li>"show current track"</li>
+	 *   <li>"find / play / open [in] folders | favorites | playlists | TV | YouTube | browser &lt;query&gt;",
+	 *       e.g. "play favorites jazz", "find YouTube cats"</li>
+	 *   <li>"chat ..." (when the chat addon is installed)</li>
+	 * </ul>
+	 *
+	 * @param run false only tells whether it is such a command, without doing anything
+	 * @return false if it's not one of these commands
+	 */
+	boolean handleGlobal(String cmd, boolean run) {
+		init();
+		cmd = subst(cmd);
+		AddonManager amgr = AddonManager.get();
+		Matcher m;
+
+		if (amgr.hasAddon(R.id.chat_addon) && (m = cChat.matcher(cmd)).matches()) {
+			if (run && (activity.showFragment(R.id.chat_addon) instanceof MainActivityFragment f)) {
+				f.voiceCommand(new VoiceCommand(cChat.group(m, QUERY), ACTION_CHAT));
+			}
+			return true;
+		}
+		if (aPlayFavorites.matcher(cmd).matches()) {
+			if (run) {
+				activity.showFragment(R.id.favorites_fragment);
+				playFavorites(0);
+			}
+			return true;
+		}
+		if (cCurTrack.matcher(cmd).matches()) {
+			if (run) activity.goToCurrent();
+			return true;
+		}
+
+		// Only with a location and an action said out loud, so that what is said to a web page
+		// ("play tv shows" to YouTube) isn't taken away from it
+		if (!(m = cFindPlayOpen.matcher(cmd)).matches()) return false;
+		String location = cFindPlayOpen.group(m, LOCATION);
+		String action = cFindPlayOpen.group(m, ACTION);
+		String q = cFindPlayOpen.group(m, QUERY);
+		if ((location == null) || (action == null) || (q == null) || q.trim().isEmpty()) return false;
+		int fid = locationFragment(location, amgr);
+		if (fid == ID_NULL) return false;
+
+		if (run) {
+			int a = matches(aFind, action) ? VoiceCommand.ACTION_FIND :
+					matches(aOpen, action) ? VoiceCommand.ACTION_OPEN : VoiceCommand.ACTION_PLAY;
+			activity.showFragment(fid);
+			searchInFragment(fid, new VoiceCommand(q, a), 0);
+		}
+		return true;
 	}
 
 	private void searchInFragment(@IdRes int id, VoiceCommand cmd, int attempt) {

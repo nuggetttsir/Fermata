@@ -17,13 +17,15 @@ import me.aap.utils.log.Log;
  * <ul>
  *   <li>"YouTube tab"</li>
  *   <li>"Browser tab", "Internet tab", "Web tab"</li>
+ *   <li>"Folders tab", "Favorites tab", "Playlists tab", "TV tab"</li>
  * </ul>
  * Anything said after the tab name is handed over to the new tab, so that
  * "go to the YouTube tab and search for cats" or "go to the internet tab and go to cnn.com" work.
  */
 public final class TabVoiceCommand {
 	private static final String GO = "(?:(?:please )?(?:go|switch|jump|navigate|change) (?:over )?to |open |show |take me to |bring up )";
-	private static final String NAME = "(you ?tube|web browser|browser|internet|web)";
+	private static final String NAME =
+			"(you ?tube|web browser|browser|internet|web|folders?|favou?rites?|playlists?|live tv|television|tv)";
 
 	/** "[go to] [the] youtube tab [and] <rest>" */
 	private static final Pattern TAB = Pattern.compile(
@@ -73,8 +75,27 @@ public final class TabVoiceCommand {
 			return null;
 		}
 
-		int id = name.replace(" ", "").equals("youtube") ? R.id.youtube_fragment : R.id.web_browser_fragment;
-		return new Result(id, ((rest == null) || rest.isBlank()) ? null : rest.trim());
+		return new Result(fragmentId(name), ((rest == null) || rest.isBlank()) ? null : rest.trim());
+	}
+
+	private static int fragmentId(String name) {
+		String n = name.replace(" ", "");
+		if (n.equals("youtube")) return R.id.youtube_fragment;
+		if (n.startsWith("folder")) return R.id.folders_fragment;
+		if (n.startsWith("favo")) return R.id.favorites_fragment;
+		if (n.startsWith("playlist")) return R.id.playlists_fragment;
+		if (n.equals("tv") || n.equals("livetv") || n.equals("television")) return R.id.tv_fragment;
+		return R.id.web_browser_fragment;
+	}
+
+	/** The tabs of the web addon: they take the rest of the sentence as a command of their own. */
+	private static boolean isWebTab(int id) {
+		return (id == R.id.youtube_fragment) || (id == R.id.web_browser_fragment);
+	}
+
+	/** The tabs that come from an addon, so they exist only when it's installed. */
+	private static boolean isAddonTab(int id) {
+		return isWebTab(id) || (id == R.id.tv_fragment);
 	}
 
 	/**
@@ -85,10 +106,11 @@ public final class TabVoiceCommand {
 	public static boolean run(MainActivityDelegate a, String spoken) {
 		Result r = parse(spoken);
 		if (r == null) return false;
-		if (!AddonManager.get().hasAddon(r.fragmentId)) return false;
+		if (isAddonTab(r.fragmentId) && !AddonManager.get().hasAddon(r.fragmentId)) return false;
 
 		a.showFragment(r.fragmentId);
-		if (r.rest != null) deliver(a, r.fragmentId, r.rest, 0);
+		// The library tabs have no commands of their own to give the rest of the sentence to
+		if ((r.rest != null) && isWebTab(r.fragmentId)) deliver(a, r.fragmentId, r.rest, 0);
 		return true;
 	}
 

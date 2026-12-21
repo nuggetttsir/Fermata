@@ -826,6 +826,27 @@ public class MainActivityDelegate extends ActivityDelegate
 			voiceSearch(getCurrentFocus());
 	}
 
+	private VoiceCommandHandler voiceHandler() {
+		VoiceCommandHandler h = voiceCommandHandler;
+		if (h == null) h = voiceCommandHandler = new VoiceCommandHandler(this);
+		return h;
+	}
+
+	/**
+	 * Runs one of the app-wide voice commands (play favorites, show current track, "play favorites
+	 * jazz", "find YouTube cats", chat) that also make sense on the web tabs.
+	 *
+	 * @return false if it's not one of them
+	 */
+	public boolean runGlobalVoiceCommand(String cmd) {
+		return voiceHandler().handleGlobal(cmd, true);
+	}
+
+	/** Tells whether it's one of the app-wide voice commands, without running it. */
+	public boolean isGlobalVoiceCommand(String cmd) {
+		return voiceHandler().handleGlobal(cmd, false);
+	}
+
 	private void voiceSearch(View focus) {
 		startSpeechRecognizer().onSuccess(q -> {
 			if (focus instanceof EditText) {
