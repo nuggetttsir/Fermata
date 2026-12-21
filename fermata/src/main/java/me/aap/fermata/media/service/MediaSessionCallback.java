@@ -190,8 +190,10 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
 	private static final ArrayDeque<String> eventLog = new ArrayDeque<>();
 	public static volatile EventSink eventSink;
+	private static boolean quiet;
 
 	public static void ev(String text) {
+		if (quiet) return;
 		String all;
 		synchronized (eventLog) {
 			eventLog.addLast((android.os.SystemClock.elapsedRealtime() / 1000 % 1000) + " " + text);
@@ -825,6 +827,25 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	 * alone doesn't receive them until something has been played, e.g. right after the app has
 	 * started. Playing a moment of silence makes Fermata that app.
 	 */
+	/**
+	 * Takes the media buttons back if they may have been lost, e.g. after a web page has let go of
+	 * the audio focus. Called regularly while the app is on screen.
+	 */
+	public void refreshMediaButtons() {
+		// Leave it alone while anything is playing, so as not to interrupt or quieten it
+		if (!keepSessionActive || isPlaying() || webAudioPlaying || (audioManager == null) ||
+				audioManager.isMusicActive()) return;
+		if (!session.isActive()) setSessionActive(true);
+		focusHeld = false; // Ask again, a web page may have taken the focus since
+		quiet = true; // This runs too often to be logged
+		try {
+			updateFocusHold();
+			claimMediaButtons();
+		} finally {
+			quiet = false;
+		}
+	}
+
 	private void claimMediaButtons() {
 		// Real playback has already claimed them
 		if (isPlaying() || webAudioPlaying) return;
