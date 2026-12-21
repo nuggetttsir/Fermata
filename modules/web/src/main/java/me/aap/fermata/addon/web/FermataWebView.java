@@ -51,6 +51,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import me.aap.fermata.BuildConfig;
+import me.aap.fermata.action.Key;
+import me.aap.fermata.action.KeyEventHandler;
 import me.aap.fermata.media.engine.MediaEngine;
 import me.aap.fermata.media.service.MediaSessionCallback;
 import me.aap.fermata.ui.activity.FermataActivity;
@@ -461,6 +463,15 @@ public class FermataWebView extends WebView
 		if ((event.getAction() == KeyEvent.ACTION_DOWN) && isNavigationKey(event.getKeyCode())) {
 			onKeyNavigation();
 		}
+
+		// The page would otherwise swallow the button that activates voice control
+		Key k = Key.get(event.getKeyCode());
+		MainActivityDelegate a = getActivity().peek();
+		if ((a != null) && (k != null) && k.isVoiceButton()) {
+			return KeyEventHandler.handleKeyEvent(a, event,
+					(code, e) -> FermataWebView.super.dispatchKeyEvent(e));
+		}
+
 		return super.dispatchKeyEvent(event);
 	}
 
