@@ -176,6 +176,15 @@ public class MainActivityDelegate extends ActivityDelegate
 	private SpeechListener speechListener;
 	private GridOverlay gridOverlay;
 	private VoiceCommandHandler voiceCommandHandler;
+	private static final long MEDIA_BUTTONS_REFRESH_INTERVAL = 500;
+	private final Runnable refreshMediaButtons = new Runnable() {
+		@Override
+		public void run() {
+			// Not while listening, which has the audio focus
+			if (speechListener == null) getMediaSessionCallback().refreshMediaButtons();
+			getHandler().postDelayed(this, MEDIA_BUTTONS_REFRESH_INTERVAL);
+		}
+	};
 
 	public MainActivityDelegate(AppActivity activity, FermataServiceUiBinder binder) {
 		super(activity);
@@ -400,6 +409,9 @@ public class MainActivityDelegate extends ActivityDelegate
 		// Once the app has been opened, always keep receiving the media buttons, even when nothing is
 		// playing, so that the one set to "Activate voice control" works
 		getMediaServiceBinder().getMediaSessionCallback().setKeepSessionActive(true);
+		// Web pages take the audio focus and drop it again, which loses the media buttons
+		getHandler().removeCallbacks(refreshMediaButtons);
+		getHandler().postDelayed(refreshMediaButtons, MEDIA_BUTTONS_REFRESH_INTERVAL);
 		for (FermataAddon addon : AddonManager.get().getAddons()) {
 			if (addon instanceof FermataActivityAddon)
 				((FermataActivityAddon) addon).onActivityResume(this);
@@ -409,6 +421,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	@Override
 	protected void onActivityPause() {
 		super.onActivityPause();
+		getHandler().removeCallbacks(refreshMediaButtons);
 		closeGrid();
 		for (FermataAddon addon : AddonManager.get().getAddons()) {
 			if (addon instanceof FermataActivityAddon)
@@ -419,6 +432,7 @@ public class MainActivityDelegate extends ActivityDelegate
 	@Override
 	public void onActivityDestroy() {
 		super.onActivityDestroy();
+		getHandler().removeCallbacks(refreshMediaButtons);
 		closeGrid();
 		handler.close();
 		getMediaServiceBinder().getMediaSessionCallback().removeAssistant(this);
