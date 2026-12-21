@@ -120,7 +120,6 @@ public class WebBrowserFragment extends MainActivityFragment
 	@Override
 	public void onPause() {
 		super.onPause();
-		keepSessionActive(false);
 		if (!BuildConfig.AUTO) return;
 		FermataWebView v = getWebView();
 		if (v == null) return;
@@ -138,7 +137,6 @@ public class WebBrowserFragment extends MainActivityFragment
 	@Override
 	public void onResume() {
 		super.onResume();
-		keepSessionActive(true);
 		if (!BuildConfig.AUTO || !fullScreenOnResume) return;
 		FermataWebView v = getWebView();
 		if (v == null) return;
@@ -149,15 +147,6 @@ public class WebBrowserFragment extends MainActivityFragment
 			FermataChromeClient chrome = v.getWebChromeClient();
 			if (chrome != null) chrome.enterFullScreen();
 		}));
-	}
-
-	// While this tab is shown in the car, keep the media session active even when nothing is playing.
-	// Otherwise the system doesn't deliver the steering wheel buttons (e.g. the one set to "Activate
-	// voice control") to the app, and they only work while some audio is playing.
-	private void keepSessionActive(boolean keep) {
-		MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> {
-			if (a.isCarActivity()) a.getMediaSessionCallback().setKeepSessionActive(keep);
-		});
 	}
 
 	protected void registerListeners(MainActivityDelegate a) {
