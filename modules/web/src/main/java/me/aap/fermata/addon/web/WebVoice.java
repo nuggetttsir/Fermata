@@ -44,7 +44,7 @@ public final class WebVoice {
 			Pattern.compile("^(?:pause|stop|hold on|wait)(?: the)?(?: video| playback| it| music)?$");
 	private static final Pattern PLAY =
 			Pattern.compile("^(?:play|resume|continue|unpause|start)(?: the)?(?: video| playback| it| music)?$");
-	private static final String AMOUNT = "(?: ([a-z0-9]+))?(?: (seconds?|secs?|minutes?|mins?))?$";
+	private static final String AMOUNT = "(?: ([a-z0-9]+))?(?: (seconds?|secs?|minutes?|mins?|hours?|hrs?))?$";
 	private static final Pattern FORWARD = Pattern.compile("^(skip|jump|fast forward|forward|go forward|ahead|" +
 			"skip ahead|skip forward|seek forward|jump ahead|jump forward)" + AMOUNT);
 	private static final Pattern BACKWARD = Pattern.compile("^(rewind|back|backward|backwards|go back|skip back|" +
@@ -475,7 +475,7 @@ public final class WebVoice {
 														 Predicate<String> extraKnown, Predicate<String> single) {
 		String t = clean(spoken);
 		if (t.isEmpty()) return;
-		runParts(web, split(t, youtube, extraKnown), 0, single);
+		runParts(web, split(web, t, youtube, extraKnown), 0, single);
 	}
 
 	private static void runParts(FermataWebView web, List<String> parts, int i, Predicate<String> single) {
@@ -502,7 +502,8 @@ public final class WebVoice {
 	/**
 	 * Splits "a and b" only where both sides are commands, so that "search for cats and dogs" stays one.
 	 */
-	private static List<String> split(String t, boolean youtube, Predicate<String> extraKnown) {
+	private static List<String> split(FermataWebView web, String t, boolean youtube,
+																											Predicate<String> extraKnown) {
 		List<String> out = new ArrayList<>();
 		// A tab switch takes everything that follows
 		if (TabVoiceCommand.parse(t) != null) {
@@ -515,9 +516,9 @@ public final class WebVoice {
 			String left = t.substring(0, m.start()).trim();
 			String right = t.substring(m.end()).trim();
 			if (left.isEmpty() || right.isEmpty()) continue;
-			if (isKnown(left, youtube, extraKnown) && isKnown(right, youtube, extraKnown)) {
+			if (isKnown(web, left, youtube, extraKnown) && isKnown(web, right, youtube, extraKnown)) {
 				out.add(left);
-				out.addAll(split(right, youtube, extraKnown));
+				out.addAll(split(web, right, youtube, extraKnown));
 				return out;
 			}
 		}
@@ -527,9 +528,11 @@ public final class WebVoice {
 	}
 
 	/** Tells whether the (cleaned) text is a command that run() or the caller handles. */
-	private static boolean isKnown(String t, boolean youtube, Predicate<String> extraKnown) {
+	private static boolean isKnown(FermataWebView web, String t, boolean youtube,
+																				 Predicate<String> extraKnown) {
 		if ((extraKnown != null) && extraKnown.test(t)) return true;
 		if (TabVoiceCommand.parse(t) != null) return true;
+		if (MainActivityDelegate.get(web.getContext()).isGlobalVoiceCommand(t)) return true;
 		if (extra(null, t, youtube, false)) return true;
 		return STOP_READING.matcher(t).matches() || READ_HEADLINES.matcher(t).matches() ||
 				READ_TITLE.matcher(t).matches() || READ_PAGE.matcher(t).matches() ||
@@ -621,7 +624,12 @@ public final class WebVoice {
 		Matcher m;
 
 		// "YouTube tab", "Browser tab", "Internet tab" (+ whatever is said after them)
-		if (TabVoiceCommand.run(MainActivityDelegate.get(web.getContext()), t)) return true;
+		MainActivityDelegate app = MainActivityDelegate.get(web.getContext());
+		if (TabVoiceCommand.run(app, t)) return true;
+
+		// The commands of the whole app: "play favorites", "show current track",
+		// "play favorites jazz", "find YouTube cats", "chat ..."
+		if (app.runGlobalVoiceCommand(t)) return true;
 
 		if (STOP_READING.matcher(t).matches() || (STOP_ANY.matcher(t).matches() && WebSpeech.isSpeaking())) {
 			WebSpeech.stop();
@@ -775,11 +783,14 @@ public final class WebVoice {
 			n = 10;
 		}
 
-		if ((unit != null) && unit.startsWith("min")) n *= 60;
-		n = Math.min(n, 3600);
+		if (unit != null) {
+			if (unit.startsWith("min")) n *= 60;
+			else if (unit.startsWith("h")) n *= 3600;
+		}
+		n = Math.min(n, 86400);
 		int delta = dir * n;
 		media(web, "var t = v.currentTime + (" + delta + "); var max = isFinite(v.duration) ? v.duration : t;" +
-				" v.currentTime = Math.max(0, Math.min(max, t));", ((dir > 0) ? "Forward " : "Back ") + n + " seconds");
+				" v.currentTime = Math.max(0, Math.min(max, t));", ((dir > 0) ? "Forward " : "Back ") + words(n));
 		return true;
 	}
 
