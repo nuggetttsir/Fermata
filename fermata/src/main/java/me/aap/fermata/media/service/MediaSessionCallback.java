@@ -784,7 +784,6 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	public void onCarScreenLeft() {
 		ev("onCarScreenLeft");
 		onCarScreenShown();
-		setKeepSessionActive(false);
 		// The screen is also left when the car disconnects: give Android Auto time to report it
 		carScreenLeft = () -> {
 			carScreenLeft = null;
@@ -818,6 +817,42 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 		ev("keep session " + (keep ? "on" : "off"));
 		if (keep && !session.isActive()) setSessionActive(true);
 		updateFocusHold();
+		if (keep) claimMediaButtons();
+	}
+
+	/**
+	 * Android sends media buttons to the app that played audio most recently, so an active session
+	 * alone doesn't receive them until something has been played, e.g. right after the app has
+	 * started. Playing a moment of silence makes Fermata that app.
+	 */
+	private void claimMediaButtons() {
+		// Real playback has already claimed them
+		if (isPlaying() || webAudioPlaying) return;
+		AudioTrack track = null;
+
+		try {
+			int rate = 8000;
+			short[] silence = new short[rate / 2]; // 0.5 sec
+			track = new AudioTrack.Builder()
+					.setAudioAttributes(new android.media.AudioAttributes.Builder()
+							.setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+							.setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+					.setAudioFormat(new android.media.AudioFormat.Builder()
+							.setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+							.setSampleRate(rate)
+							.setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+					.setTransferMode(AudioTrack.MODE_STATIC)
+					.setBufferSizeInBytes(silence.length * 2)
+					.build();
+			track.write(silence, 0, silence.length);
+			track.play();
+			ev("claim media buttons");
+			AudioTrack t = track;
+			handler.postDelayed(t::release, 1000);
+		} catch (Exception ex) {
+			Log.e(ex, "Failed to claim media buttons");
+			if (track != null) track.release();
+		}
 	}
 
 	/**
