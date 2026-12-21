@@ -784,6 +784,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 	public void onCarScreenLeft() {
 		ev("onCarScreenLeft");
 		onCarScreenShown();
+		setKeepSessionActive(false);
 		// The screen is also left when the car disconnects: give Android Auto time to report it
 		carScreenLeft = () -> {
 			carScreenLeft = null;
