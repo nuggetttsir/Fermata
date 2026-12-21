@@ -794,7 +794,9 @@ public class YoutubeWebView extends FermataWebView {
 			MainActivityDelegate.get(getContext()).startSpeechRecognizer(null, false).main()
 					.onCompletion((q, err) -> {
 						voiceScript("if (window.__fermataVoice) window.__fermataVoice.busy(false);");
-						if (err != null) {
+						if (err instanceof java.util.concurrent.CancellationException) {
+							voiceMessage(""); // replaced by the grid overlay
+						} else if (err != null) {
 							Log.e(err, "Speech recognition failed");
 							voiceMessage("Voice recognition failed");
 						} else if ((q == null) || q.isEmpty() || q.get(0).isBlank()) {
