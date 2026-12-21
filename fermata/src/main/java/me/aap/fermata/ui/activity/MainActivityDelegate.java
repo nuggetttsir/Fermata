@@ -63,6 +63,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.widget.EditText;
 
 import androidx.annotation.LayoutRes;
@@ -1317,6 +1318,7 @@ public class MainActivityDelegate extends ActivityDelegate
 				b.setCloseHandlerHandler(m -> destroy());
 				layout.addView(img);
 				layout.addView(text);
+				tapOnceLaidOut(img);
 
 				if (textInput) {
 					int kbSize = size / 5;
@@ -1335,6 +1337,43 @@ public class MainActivityDelegate extends ActivityDelegate
 					layout.addView(kb);
 				}
 			});
+		}
+
+		/**
+		 * Performs an invisible tap at the centre of the mic icon as soon as it has been laid out.
+		 * It is a real touch event (DOWN + UP) sent through the window, so it does exactly what a
+		 * finger tap on the icon would do. Nothing is drawn.
+		 */
+		private void tapOnceLaidOut(View target) {
+			target.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
+				@Override
+				public void onGlobalLayout() {
+					if (!target.isAttachedToWindow() || (target.getWidth() == 0) || (target.getHeight() == 0)) return;
+					target.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+					target.post(() -> tapAtCenter(target));
+				}
+			});
+		}
+
+		private void tapAtCenter(View target) {
+			if ((speechListener != this) || !target.isAttachedToWindow()) return;
+			int[] loc = new int[2];
+			target.getLocationInWindow(loc);
+			float x = loc[0] + target.getWidth() / 2f;
+			float y = loc[1] + target.getHeight() / 2f;
+			View decor = getAppActivity().getWindow().getDecorView();
+			long down = SystemClock.uptimeMillis();
+			MotionEvent d = MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, y, 0);
+			d.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+			decor.dispatchTouchEvent(d);
+			d.recycle();
+			postDelayed(() -> {
+				long up = SystemClock.uptimeMillis();
+				MotionEvent u = MotionEvent.obtain(down, up, MotionEvent.ACTION_UP, x, y, 0);
+				u.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+				decor.dispatchTouchEvent(u);
+				u.recycle();
+			}, 50);
 		}
 
 		@Override
