@@ -224,7 +224,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
         private static final ArrayDeque<String> eventLog = new ArrayDeque<>();
         public static volatile EventSink eventSink;
-        private static boolean quiet;
+        private static volatile boolean quiet;
 
         public static void ev(String text) {
                 if (quiet) return;
@@ -581,6 +581,12 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
         public void close() {
                 closed = true;
                 handler.removeCallbacks(reclaimPulse);
+                // Nothing is kept active in a closed callback: reset the "keep session active" modes, or the
+                // session stays active while the browser tab plays and a pending idle pulse still acts on it
+                keepSessionActive = false;
+                idlePulse = false;
+                webAudioPlaying = false;
+                webAudioPauser = null;
                 onCarScreenShown(); // Cancels a pending handoff, which would use a stale car connection state
                 onStop();
                 holdFocus(false);
@@ -844,8 +850,12 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
                         int st = getPlaybackState().getState();
                         // Only with nothing to offer, which is what a greyed out play button means. The session's
                         // metadata, as playback publishes it directly: a stopped song stays on the card.
-                        if ((session.getController().getMetadata() != null) ||
-                                        ((st != STATE_NONE) && (st != STATE_STOPPED) && (st != STATE_ERROR))) return;
+                        // The paused state and the app name placeholder published while nothing is loaded (see
+                        // publishIdleState and updateIdlePlaceholder) are not something to offer
+                        MediaEngine eng = getEngine();
+                        if ((st == STATE_PAUSED) && ((eng == null) || (eng.getSource() == null))) st = STATE_STOPPED;
+                        if (webAudioPlaying || ((!idlePlaceholder && (session.getController().getMetadata() != null)) ||
+                                        ((st != STATE_NONE) && (st != STATE_STOPPED) && (st != STATE_ERROR)))) return;
                         // Only while Android Auto is projecting: the screen is also left when it disconnects. The state
                         // is kept up to date off the main thread, from Android Auto's connection broadcasts.
                         if (carConnection != 2) return;
@@ -1825,6 +1835,10 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
                                 return;
                         }
                         PlayableItem i = engine.getSource();
+                        if (i == null) {
+                        stopTimer();
+                        return;
+                        }
                         if (i.isTimerRequired()) startTimer(i, state.getPosition(), state.getPlaybackSpeed());
                 } else {
                         stopTimer();

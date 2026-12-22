@@ -136,7 +136,7 @@ public class VlcEngineProvider implements MediaEngineProvider {
 					meta.setImageUri(m);
 				} else if (m.startsWith("attachment://")) {
 					if (((artist != null) && !artist.isEmpty() && !"Unknown Artist".equals(artist)) &&
-							((album != null) && !album.isEmpty() && !"Unknown Album".equals(artist))) {
+							((album != null) && !album.isEmpty() && !"Unknown Album".equals(album))) {
 						m = getArtUri() + "artistalbum/" + artist + "/" + album + "/art.png";
 					} else {
 						String hash = SecurityUtils.md5String(UTF_8, m, title);

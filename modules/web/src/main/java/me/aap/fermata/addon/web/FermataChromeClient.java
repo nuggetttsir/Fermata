@@ -79,10 +79,12 @@ public class FermataChromeClient extends WebChromeClient {
 	 */
 	@Override
 	public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
-		if (!web.isAdBlockOn()) return false;
-
-		if (!isUserGesture || !web.hasRecentTrustedTap() || (resultMsg == null) ||
-				!(resultMsg.obj instanceof WebView.WebViewTransport transport)) {
+		// Without the ad blocker every window is opened in this same tab, as without multi-window support
+		if (web.isAdBlockOn() && (!isUserGesture || !web.hasRecentTrustedTap())) {
+			Log.d("Pop-up window blocked");
+			return false;
+		}
+		if ((resultMsg == null) || !(resultMsg.obj instanceof WebView.WebViewTransport transport)) {
 			Log.d("Pop-up window blocked");
 			return false;
 		}
@@ -98,13 +100,14 @@ public class FermataChromeClient extends WebChromeClient {
 				if ((url != null) && !url.isEmpty() && !"about:blank".equals(url)) {
 					Uri uri = Uri.parse(url);
 					String host = uri.getHost();
-					if ((host == null) || !AdBlocker.isBlockedHost(host.toLowerCase(java.util.Locale.ROOT))) {
+					if (!web.isAdBlockOn() || (host == null) || !AdBlocker.isBlockedHost(host.toLowerCase(java.util.Locale.ROOT))) {
 						web.markTrustedTap();
 						web.loadUrl(url);
 					}
 				}
 
-				tmp.post(tmp::destroy);
+				// post() of a view that is never attached never runs: destroy it from the main thread
+				new android.os.Handler(android.os.Looper.getMainLooper()).post(tmp::destroy);
 			}
 
 			@Override

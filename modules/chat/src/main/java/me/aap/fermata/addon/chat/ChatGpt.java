@@ -113,7 +113,7 @@ class ChatGpt implements EventBroadcaster<ChatGpt.Listener> {
 
 			return resp.getPayload((bb, perr) -> {
 				try {
-					if (perr != null) return failed(perr);
+					if (perr != null) { p.completeExceptionally(perr); return failed(perr); }
 					bb = IoUtils.getFrom(bb);
 					String jsonString = new String(bb.array(), bb.arrayOffset(), bb.remaining(), UTF_8);
 					Log.d("Response: ", jsonString);

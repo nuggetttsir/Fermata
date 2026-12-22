@@ -231,7 +231,7 @@ public abstract class MediaEngineBase implements MediaEngine {
 				getSubtitlePosition().then(pos -> getSpeed().main().onSuccess(speed -> {
 					if (sub != null) {
 						sub.stop(false);
-						sub.start(getSubtitleDelay(), getSubtitleDelay(), speed);
+						sub.start(pos, getSubtitleDelay(), speed);
 					}
 				}));
 			}

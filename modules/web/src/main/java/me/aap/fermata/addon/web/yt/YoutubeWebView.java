@@ -60,6 +60,8 @@ public class YoutubeWebView extends FermataWebView {
 	private YoutubeJsInterface js;
 	// Reported by the page: the bare video, which has no YouTube controls, is what's in full screen
 	boolean videoFullScreen;
+	// Going back from a page without history loads the home: clear the page left from its history
+	private boolean homeAsFirstPage;
 	// The video this page is reopening, set as it was once it starts playing
 	@Nullable
 	private Video reopening;
@@ -112,11 +114,27 @@ public class YoutubeWebView extends FermataWebView {
 		super.loadUrl(url);
 	}
 
+	// A page opened directly, e.g. a resumed video, has no history to go back to: going back still
+	// leads to YouTube's home, as from any page reached from it
+	@Override
+	public boolean canGoBack() {
+		if (super.canGoBack()) return true;
+		String url = getUrl();
+		return (url != null) && !YoutubeUrls.isHomeUrl(url);
+	}
+
 	@Override
 	public void goBack() {
 		MediaSessionCallback cb = MainActivityDelegate.get(getContext()).getMediaSessionCallback();
 		if (cb.getEngine() instanceof YoutubeMediaEngine) cb.onStop();
-		super.goBack();
+
+		if (super.canGoBack()) {
+			super.goBack();
+		} else {
+			// The home becomes the first page once loaded, as if the page had been reached from it
+			homeAsFirstPage = true;
+			loadUrl(YoutubeUrls.HOME);
+		}
 	}
 
 	@Override
@@ -215,6 +233,10 @@ public class YoutubeWebView extends FermataWebView {
 
 	@Override
 	protected void pageLoaded(String uri) {
+		if (homeAsFirstPage && YoutubeUrls.isHomeUrl(uri)) {
+			homeAsFirstPage = false;
+			clearHistory();
+		}
 		attachListeners();
 		injectSponsorBlock();
 		addFocusHighlight();
@@ -813,6 +835,11 @@ public class YoutubeWebView extends FermataWebView {
 	}
 
 	private boolean logShown;
+
+	/** Whether the log of the session events is shown on the page. */
+	boolean isLogShown() {
+		return logShown;
+	}
 
 	/** A long press of the mic button shows or hides the log of the session events. */
 	void toggleLog() {

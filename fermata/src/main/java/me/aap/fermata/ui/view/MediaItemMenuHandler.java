@@ -433,7 +433,7 @@ public class MediaItemMenuHandler implements OverlayMenu.SelectionHandler {
 			i.getMenu().show(b -> {
 				b.setTitle(i.getTitle());
 				b.addItem(R.id.bookmark_remove, R.string.remove_bookmark).setHandler(mi -> {
-					((PlayableItem) item).getPrefs().removeBookmark(bm.name, bm.time);
+					bm.item.getPrefs().removeBookmark(bm.name, bm.time);
 					return true;
 				});
 			});

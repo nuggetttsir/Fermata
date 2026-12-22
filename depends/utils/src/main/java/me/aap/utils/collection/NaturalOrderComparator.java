@@ -17,8 +17,8 @@ public class NaturalOrderComparator implements Comparator<String> {
 
 	@SuppressWarnings("StatementWithEmptyBody")
 	public static int compareNatural(String a, String b, boolean ignoreCase) {
-		int alen = a.codePointCount(0, a.length());
-		int blen = b.codePointCount(0, b.length());
+		int alen = a.length();
+		int blen = b.length();
 
 		for (int aidx = 0, bidx = 0; ; ) {
 			if (aidx == alen) return (bidx == blen) ? Integer.compare(alen, blen) : -1;

@@ -103,7 +103,7 @@ public class CollectionUtils {
 		Class<?> type = requireNonNull(array.getClass().getComponentType());
 		@SuppressWarnings("unchecked") T[] a = (T[]) Array.newInstance(type, array.length - 1);
 		System.arraycopy(array, 0, a, 0, idx);
-		if (idx != (array.length - 1)) System.arraycopy(array, idx, a, idx + 1, a.length - idx);
+		if (idx != (array.length - 1)) System.arraycopy(array, idx + 1, a, idx, a.length - idx);
 		return a;
 	}
 

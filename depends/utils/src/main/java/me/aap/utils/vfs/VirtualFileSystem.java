@@ -27,7 +27,7 @@ public interface VirtualFileSystem {
 	}
 
 	default FutureSupplier<? extends VirtualFolder> getFolder(Rid rid) {
-		return getResource(rid).map(r -> (r instanceof VirtualFile) ? (VirtualFolder) r : null);
+		return getResource(rid).map(r -> (r instanceof VirtualFolder) ? (VirtualFolder) r : null);
 	}
 
 	@NonNull

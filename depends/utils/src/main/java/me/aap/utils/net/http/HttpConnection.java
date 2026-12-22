@@ -379,6 +379,7 @@ public class HttpConnection extends HttpResponseEncoder implements HttpResponseH
 
 							if (resp.isConnectionClose()) {
 								redirect(loc, status, o.maxRedirects--);
+								return completedVoid();
 							} else {
 								return resp.skipPayload().onCompletion((v, fail) -> {
 									if (fail != null) consumer.apply(null, fail);

@@ -61,6 +61,10 @@ final class WebAudioScript {
 			  ['playing', 'pause', 'ended', 'emptied', 'volumechange'].forEach(function(t) {
 			    document.addEventListener(t, onEvent, true);
 			  });
+			  // Injected late (no document-start scripts): report what is already playing
+			  var existing = document.querySelectorAll('video,audio');
+			  for (var i = 0; i < existing.length; i++) active.push(existing[i]);
+			  report();
 			  window.addEventListener('pagehide', function() {
 			    last = null;
 			    try { window.FermataWebAudio.state(id, -1); } catch (e) {}

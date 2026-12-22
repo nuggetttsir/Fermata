@@ -46,7 +46,7 @@ find $PWD -name *.aab
 
 ### Build APK
 ```bash
-./gradlew bundleAutoRelease -PAPP_ID_SFX=.type.your.pkg.sfx.here
+./gradlew assembleAutoRelease -PAPP_ID_SFX=.type.your.pkg.sfx.here
 find $PWD -name *.apk
 ```
 

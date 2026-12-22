@@ -384,7 +384,7 @@ public class CacheMap<K, V> implements Closeable {
 	}
 
 	private void cleanup(boolean gc) {
-		long end = System.currentTimeMillis() - getTimeToLive();
+		long end = System.currentTimeMillis() - getTimeToLive() * 1000L;
 		boolean hasNullRefs = false;
 
 		for (Iterator<Entry<K, Value<V>>> it = map.entrySet().iterator(); it.hasNext(); ) {

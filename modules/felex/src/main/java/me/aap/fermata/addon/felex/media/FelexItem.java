@@ -42,7 +42,7 @@ public interface FelexItem extends MediaLib.Item {
 					(dict == null) ? null : new Dict(lib, dict));
 		} else if (id.startsWith("tutor/") && (id.length() > 7) && (id.charAt(7) == '/')) {
 			var mode = id.charAt(6) - '0';
-			if (mode >= DictTutor.Mode.values.size()) return null;
+			if ((mode < 0) || (mode >= DictTutor.Mode.values.size())) return null;
 			var getDict = getItem(lib, scheme, SCHEME + ":dict/" + id.substring(8));
 			return (getDict == null) ? null : getDict.map(
 					d -> (d == null) ? null : new Tutor((Dict) d, DictTutor.Mode.values.get(mode)));

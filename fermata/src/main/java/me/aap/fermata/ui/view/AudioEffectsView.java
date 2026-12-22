@@ -237,13 +237,13 @@ public class AudioEffectsView extends ScrollView implements PreferenceStore.List
 		try (PreferenceStore.Edit e = ps.editPreferenceStore()) {
 			PreferenceStore store = requireNonNull(this.store);
 			AudioEffects effects = requireNonNull(this.effects);
-			Equalizer eq = requireNonNull(effects.getEqualizer());
-			Virtualizer virt = requireNonNull(effects.getVirtualizer());
-			BassBoost bass = requireNonNull(effects.getBassBoost());
-			LoudnessEnhancer le = requireNonNull(effects.getLoudnessEnhancer());
+			Equalizer eq = effects.getEqualizer();
+			Virtualizer virt = effects.getVirtualizer();
+			BassBoost bass = effects.getBassBoost();
+			LoudnessEnhancer le = effects.getLoudnessEnhancer();
 			boolean enabled = false;
 
-			if (eq.getEnabled()) {
+			if ((eq != null) && eq.getEnabled()) {
 				enabled = true;
 				e.setBooleanPref(MediaPrefs.EQ_ENABLED, true);
 				int preset = store.getIntPref(MediaPrefs.EQ_PRESET);
@@ -264,7 +264,7 @@ public class AudioEffectsView extends ScrollView implements PreferenceStore.List
 				e.removePref(MediaPrefs.EQ_BANDS);
 			}
 
-			if (virt.getEnabled()) {
+			if ((virt != null) && virt.getEnabled()) {
 				enabled = true;
 				e.setBooleanPref(MediaPrefs.VIRT_ENABLED, true);
 				e.setIntPref(MediaPrefs.VIRT_MODE, store.getIntPref(MediaPrefs.VIRT_MODE));
@@ -275,7 +275,7 @@ public class AudioEffectsView extends ScrollView implements PreferenceStore.List
 				e.removePref(MediaPrefs.VIRT_STRENGTH);
 			}
 
-			if (bass.getEnabled()) {
+			if ((bass != null) && bass.getEnabled()) {
 				enabled = true;
 				e.setBooleanPref(MediaPrefs.BASS_ENABLED, true);
 				e.setIntPref(MediaPrefs.BASS_STRENGTH, bass.getRoundedStrength());
@@ -284,7 +284,7 @@ public class AudioEffectsView extends ScrollView implements PreferenceStore.List
 				e.removePref(MediaPrefs.BASS_STRENGTH);
 			}
 
-			if (le.getEnabled()) {
+			if ((le != null) && le.getEnabled()) {
 				enabled = true;
 				e.setBooleanPref(MediaPrefs.VOL_BOOST_ENABLED, true);
 				e.setIntPref(MediaPrefs.VOL_BOOST_STRENGTH, (int) (le.getTargetGain() / 10));

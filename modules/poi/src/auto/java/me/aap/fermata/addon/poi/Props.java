@@ -98,7 +98,7 @@ public class Props {
 		var value = getStrProp(s.substring(start + 2, end));
 		sb.append(s, 0, start);
 		if (value != null) sb.append(value);
-		else sb.append(s, 0, end + 1);
+		else sb.append(s, start, end + 1);
 
 
 		for (int i = end + 1, n = s.length(); i < n; ) {

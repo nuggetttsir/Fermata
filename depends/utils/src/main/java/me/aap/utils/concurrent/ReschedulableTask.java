@@ -32,6 +32,7 @@ public abstract class ReschedulableTask implements Runnable, Cancellable {
 
 	@Override
 	public boolean cancel() {
+		scheduledTime = 0;
 		return cancel.cancel();
 	}
 }

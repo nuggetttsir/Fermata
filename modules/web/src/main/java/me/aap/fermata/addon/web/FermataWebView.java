@@ -289,8 +289,8 @@ public class FermataWebView extends WebView
 
 	/** Turns the ad blocker on/off according to the preference (web browser only, not YouTube). */
 	private void updateAdBlock(boolean reload) {
-		// The pop-up and ad blocker of the web browser tab is always on
-		boolean on = (webClient != null) && webClient.adBlockSupported;
+		// The ad blocker of the web browser tab follows the "Block ads and pop-ups" preference
+		boolean on = (webClient != null) && webClient.adBlockSupported && getAddon().isAdBlock();
 		if (on == adBlockOn) return;
 		adBlockOn = on;
 

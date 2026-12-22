@@ -286,7 +286,7 @@ public class Dict implements Comparable<Dict> {
 		return editWords((size, words) -> {
 			Word w = Word.create(word);
 			int i = findWord(words, w.getWord());
-			if (i > 0) throw new IllegalArgumentException("Word " + word + " is already exists");
+			if (i >= 0) throw new IllegalArgumentException("Word " + word + " is already exists");
 			int idx = -i - 1;
 			long off = (idx < words.size()) ? words.get(idx).getOffset() : size;
 			ByteBuffer bb = w.toBytes(translations);

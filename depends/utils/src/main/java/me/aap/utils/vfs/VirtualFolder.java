@@ -105,7 +105,7 @@ public interface VirtualFolder extends VirtualResource {
 
 		@Override
 		public Filter startsEnds(String prefix, String suffix) {
-			return add(not ? n -> !n.startsWith(prefix) && !n.endsWith(suffix) :
+			return add(not ? n -> !n.startsWith(prefix) || !n.endsWith(suffix) :
 					n -> n.startsWith(prefix) && n.endsWith(suffix));
 		}
 

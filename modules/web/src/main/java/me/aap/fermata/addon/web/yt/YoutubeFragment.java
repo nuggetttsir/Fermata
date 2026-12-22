@@ -147,12 +147,16 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 	@Override
 	public void onResume() {
 		super.onResume();
-		MediaSessionCallback.eventSink = text -> {
-			YoutubeWebView v = getWebView();
-			if (v != null) v.showLog(text);
-		};
+		// Only when the log has been switched on on the page (a long press of its mic button), or it
+		// comes back on every resume
 		YoutubeWebView lv = getWebView();
-		if (lv != null) lv.showLog(MediaSessionCallback.eventLogText());
+		if ((lv != null) && lv.isLogShown()) {
+			MediaSessionCallback.eventSink = text -> {
+				YoutubeWebView v = getWebView();
+				if (v != null) v.showLog(text);
+			};
+			lv.showLog(MediaSessionCallback.eventLogText());
+		}
 		if (!playOnResume) return;
 		playOnResume = false;
 		MainActivityDelegate.getActivityDelegate(getContext()).onSuccess(a -> {

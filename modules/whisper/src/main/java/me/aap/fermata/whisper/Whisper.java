@@ -90,7 +90,7 @@ public final class Whisper implements SubGenAddon.Transcriptor {
 		nameToUrl.put("medium.en-q8_0 (823 MB)",
 				"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.en-q8_0.bin");
 		nameToUrl.put("medium.en (1.53 GB)",
-				"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin");
+				"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.en.bin");
 		nameToUrl.put("large-v3-turbo-q5_0 (574 MB)",
 				"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin");
 		nameToUrl.put("large-v3-turbo-q8_0 (874 MB)",
@@ -205,7 +205,7 @@ public final class Whisper implements SubGenAddon.Transcriptor {
 			long dur = end + timeOffset - start;
 			char c = text.isEmpty() ? 0 : text.charAt(text.length() - 1);
 			if (dur > 10000 || c == '.' || c == '?' || c == '!' ||
-					((dur > 3) && (c == ',' || c == ';' || c == ':' || c == '-'))) {
+					((dur > 3000) && (c == ',' || c == ';' || c == ':' || c == '-'))) {
 				var t = new Subtitles.Text(sb.toString(), start, (int) dur);
 				Log.d(t);
 				subtitles.add(t);

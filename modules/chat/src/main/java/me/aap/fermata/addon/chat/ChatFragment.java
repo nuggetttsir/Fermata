@@ -232,7 +232,7 @@ public class ChatFragment extends MainActivityFragment
 	private void releaseAudioFocus() {
 		AudioManager am = (AudioManager) requireContext().getSystemService(Context.AUDIO_SERVICE);
 		if (am == null) return;
-		AudioManagerCompat.requestAudioFocus(am, getAudioFocusReq());
+		AudioManagerCompat.abandonAudioFocusRequest(am, getAudioFocusReq());
 	}
 
 	public AudioFocusRequestCompat getAudioFocusReq() {
