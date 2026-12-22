@@ -172,6 +172,12 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
         // IDLE_PULSE_INTERVAL ms for IDLE_PULSE_LENGTH ms - see pulseIdlePlayback()
         private static final long IDLE_PULSE_INTERVAL = 9000;
         private static final long IDLE_PULSE_LENGTH = 1000;
+        // A reclaim pulse (see reclaimMediaButtons()) runs RECLAIM_DELAY ms after the event that has
+        // triggered it, at most once per RECLAIM_INTERVAL ms, and keeps repeating every
+        // RECLAIM_REPEAT_INTERVAL ms while the paused page is all Fermata has got
+        private static final long RECLAIM_INTERVAL = 5000;
+        private static final long RECLAIM_DELAY = 1500;
+        private static final long RECLAIM_REPEAT_INTERVAL = 25000;
         private final Collection<ListenerRef<MediaSessionCallback.Listener>> listeners =
                         new LinkedList<>();
         private final MediaLib lib;
@@ -191,6 +197,25 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
         // True while the session briefly reports playing to claim the media buttons (pulseIdlePlayback)
         private boolean idlePulse;
         private long lastIdlePulse;
+        private long lastReclaim;
+        private final Runnable reclaimPulse = new Runnable() {
+                @Override
+                public void run() {
+                        if (closed || !keepSessionActive) return;
+                        pulseIdlePlayback(true);
+                        // Keep reclaiming while the paused page is all Fermata has got - the car may hand
+                        // the buttons away long after the screen has been left. Stop while anything plays:
+                        // Fermata must not steal the buttons from an app the user is actually listening to.
+                        if (isPlaying() || webAudioPlaying) return;
+                        MediaEngine eng = getEngine();
+                        PlayableItem i = (eng == null) ? null : eng.getSource();
+                        if ((i != null) && !i.isExternal()) return;
+                        if ((audioManager != null) && audioManager.isMusicActive()) return;
+                        handler.postDelayed(this, RECLAIM_REPEAT_INTERVAL);
+                }
+        };
+        // Set when the media service is destroyed
+        private boolean closed;
 
         /** Diagnostics: the latest session events, shown on the YouTube screen. */
         public interface EventSink {
@@ -554,6 +579,8 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
         }
 
         public void close() {
+                closed = true;
+                handler.removeCallbacks(reclaimPulse);
                 onCarScreenShown(); // Cancels a pending handoff, which would use a stale car connection state
                 onStop();
                 holdFocus(false);
@@ -758,6 +785,9 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
                         PlaybackStateCompat state = createPlayingState(i, true, qid, h.value1, h.value2);
                         setPlaybackState(state);
                 });
+                // A web page that stops playing (an ad followed by a video, leaving the page) hands the
+                // media buttons to the app that played before it: take them back
+                if (i.isExternal()) reclaimMediaButtons();
         }
 
         @Override
@@ -796,7 +826,10 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
 
                 stopped();
                 // An external item (e.g. a web video) can't be resumed from here, don't keep showing it
-                if (external) setMetadata(null);
+                if (external) {
+                        setMetadata(null);
+                        reclaimMediaButtons();
+                }
                 return completedVoid();
         }
 
@@ -838,6 +871,8 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
                 if (keep) {
                         if (!session.isActive()) setSessionActive(true);
                         publishIdleState();
+                        // The screen is shown: the regular refresh takes over, no background pulses needed
+                        cancelReclaim();
                 }
                 updateFocusHold();
                 updateIdlePlaceholder();
@@ -931,14 +966,25 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
          * background.
          */
         private void pulseIdlePlayback() {
+                pulseIdlePlayback(false);
+        }
+
+        private void pulseIdlePlayback(boolean force) {
                 if (!keepSessionActive || idlePulse || isPlaying() || webAudioPlaying) return;
                 int st = currentState.getState();
                 if ((st == STATE_PLAYING) || (st == STATE_CONNECTING) || (st == STATE_BUFFERING)) return;
-                // A really paused item already receives the buttons: don't make it flash as playing
-                MediaEngine eng = getEngine();
-                if ((eng != null) && (eng.getSource() != null) && (st == STATE_PAUSED)) return;
                 long now = android.os.SystemClock.elapsedRealtime();
-                if ((now - lastIdlePulse) < IDLE_PULSE_INTERVAL) return;
+                MediaEngine eng = getEngine();
+                PlayableItem src = (eng == null) ? null : eng.getSource();
+                if (force) {
+                        // A forced reclaim pulse never flashes a paused local item as playing: a local item
+                        // keeps receiving the buttons by itself
+                        if ((src != null) && !src.isExternal()) return;
+                } else {
+                        // A really paused item already receives the buttons: don't make it flash as playing
+                        if ((src != null) && (st == STATE_PAUSED)) return;
+                        if ((now - lastIdlePulse) < IDLE_PULSE_INTERVAL) return;
+                }
                 lastIdlePulse = now;
                 idlePulse = true;
                 ev("idle pulse");
@@ -964,6 +1010,31 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
                                         .setState(STATE_PAUSED, currentState.getPosition(), 1.0f).build(), false);
                         service.updateNotification(STATE_STOPPED, getCurrentItem());
                 }, IDLE_PULSE_LENGTH);
+        }
+
+        /**
+         * Takes the media buttons back after a web page has stopped playing, e.g. an ad followed by a
+         * video, leaving the page, or leaving the app's screen, which pauses the page. The page playing
+         * and then pausing hands the buttons to the app that played before Fermata, and nothing takes
+         * them back: the regular pulse runs only while the app's screen is shown, and skips a loaded
+         * (paused) item altogether. So, whenever the page's playback stops, briefly play silence with
+         * the playing state, making Fermata the app that played most recently again, and keep doing
+         * that while the paused page is all Fermata has got - the car may re-evaluate the buttons long
+         * after the screen has been left.
+         */
+        public void reclaimMediaButtons() {
+                if (closed || !keepSessionActive) return;
+                long now = android.os.SystemClock.elapsedRealtime();
+                if ((now - lastReclaim) < RECLAIM_INTERVAL) return;
+                lastReclaim = now;
+                ev("reclaim media buttons");
+                handler.removeCallbacks(reclaimPulse);
+                handler.postDelayed(reclaimPulse, RECLAIM_DELAY);
+        }
+
+        /** Stops the background reclaim pulses - the screen is shown, the regular refresh takes over. */
+        public void cancelReclaim() {
+                handler.removeCallbacks(reclaimPulse);
         }
 
         /**
@@ -1779,6 +1850,8 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
                 updateWebPlaceholder();
                 updateIdlePlaceholder();
                 session.setPlaybackState(sessionState(currentState));
+                // The page letting go of the audio may hand the media buttons away: take them back
+                if (!playing) reclaimMediaButtons();
         }
 
         /**
