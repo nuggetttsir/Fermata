@@ -323,32 +323,74 @@ public class YoutubeWebView extends FermataWebView {
 				YoutubeSponsorBlock.getConfigJson(getAddon().getPreferenceStore()) + ");", null);
 	}
 
+	/**
+	 * A WebView accepts a page's full screen request only as a result of a real user gesture: the request
+	 * made by a script injected by a voice command (or by the auto full screen) is rejected, unless the
+	 * user has recently touched the screen. So the same trick as the browser tab is used (see
+	 * FermataWebView.requestFullScreen()): a transparent layer is put over the page, a real tap is sent
+	 * to it, and the click on the layer starts the full screen - via YouTube's own button when available,
+	 * else of the player, else of the video itself. A refused request falls back to the next one, and if
+	 * none succeeds, the user is told so.
+	 */
+	private static final String FULLSCREEN_TAP_JS = """
+			(function () {
+			  var all = document.querySelectorAll('video'), v = null, best = -1;
+			  for (var i = 0; i < all.length; i++) {
+			    var r = all[i].getBoundingClientRect();
+			    var s = (all[i].paused ? 0 : 1e9) + r.width * r.height;
+			    if (s > best) { best = s; v = all[i]; }
+			  }
+			  var old = document.getElementById('__fermataFsTap');
+			  if (old) old.remove();
+			  var o = document.createElement('div');
+			  o.id = '__fermataFsTap';
+			  o.style.cssText = 'position:fixed;left:0;top:0;width:100%;height:100%;' +
+			    'z-index:2147483647;background:transparent;';
+			  o.addEventListener('click', function (e) {
+			    e.preventDefault();
+			    e.stopPropagation();
+			    o.remove();
+			    if (!v) return;
+			    var p = v.closest('#player-container-id') || v.closest('.html5-video-player');
+			    var b = p && p.querySelector('button.fullscreen-icon');
+			    function fs(el) {
+			      if ('requestFullscreen' in el) return el.requestFullscreen();
+			      if ('webkitRequestFullscreen' in el) return Promise.resolve(el.webkitRequestFullscreen());
+			      return Promise.reject('Method requestFullscreen not found in ' + el);
+			    }
+			    function full() {
+			      return document.fullscreenElement || document.webkitFullscreenElement;
+			    }
+			    function player() {
+			      fs(p || v).catch(function (err) { __JS_EVENT__(__JS_ERR__, '' + err); });
+			    }
+			    function video() {
+			      fs(v).catch(function (err) { __JS_EVENT__(__JS_ERR__, '' + err); });
+			    }
+			    if (b) {
+			      b.click();
+			      setTimeout(function () { if (!full()) (p ? player() : video()); }, 800);
+			      setTimeout(function () { if (!full()) video(); }, 1800);
+			    } else {
+			      player();
+			      setTimeout(function () { if (!full()) video(); }, 1000);
+			    }
+			  }, true);
+			  (document.body || document.documentElement).appendChild(o);
+			  setTimeout(function () { o.remove(); }, 3000);
+			})();
+			"""
+			.replace("__JS_EVENT__", JS_EVENT).replace("__JS_ERR__", String.valueOf(JS_ERR));
+
 	protected boolean requestFullScreen() {
-		// With YouTube's controls, its own button lets YouTube switch to its full screen layout. Without the
-		// button (e.g. Shorts) the player goes full screen, and without the player the bare video, as without
-		// the option. A refused request falls back to the next one. Only the click can't tell, so whether
-		// full screen started is checked after a while.
-		loadUrl("javascript:(function() {\n" +
-				"  var v = document.querySelector('video');\n" +
-				"  if (!v) return;\n" +
-				"  var p = " + getAddon().youtubePlayerControls() + " && v.closest('#player-container-id');\n" +
-				"  var b = p && p.querySelector('button.fullscreen-icon');\n" +
-				"  function fs(e) {\n" +
-				"    if ('requestFullscreen' in e) return e.requestFullscreen();\n" +
-				"    if ('webkitRequestFullscreen' in e) return Promise.resolve(e.webkitRequestFullscreen());\n" +
-				"    return Promise.reject('Method requestFullscreen not found in ' + e);\n" +
-				"  }\n" +
-				"  function video() {\n" +
-				"    fs(v).catch(function(err) { " + JS_EVENT + "(" + JS_ERR + ", '' + err); });\n" +
-				"  }\n" +
-				"  function player() { fs(p).catch(video); }\n" +
-				"  if (!p) video();\n" +
-				"  else if (!b) player();\n" +
-				"  else {\n" +
-				"    b.click();\n" +
-				"    setTimeout(function() { if (!document.fullscreenElement) player(); }, 1500);\n" +
-				"  }\n" +
-				"})();");
+		evaluateJavascript(FULLSCREEN_TAP_JS, null);
+		postDelayed(this::tapForFullScreen, 200); // let the layer appear
+		postDelayed(() -> {
+			FermataChromeClient c = getWebChromeClient();
+			if ((c == null) || c.isFullScreen()) return;
+			c.cancelFullScreenRequest();
+			WebVoice.say(this, "Couldn't enter full screen");
+		}, 3000);
 		return true;
 	}
 
