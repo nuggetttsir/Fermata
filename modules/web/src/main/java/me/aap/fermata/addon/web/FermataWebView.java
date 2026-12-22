@@ -564,7 +564,7 @@ public class FermataWebView extends WebView
 		return true;
 	}
 
-	private void tapForFullScreen() {
+	protected void tapForFullScreen() {
 		float x = getWidth() / 2f;
 		float y = getHeight() / 2f;
 		long t = SystemClock.uptimeMillis();
