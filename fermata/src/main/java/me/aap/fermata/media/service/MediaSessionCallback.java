@@ -168,6 +168,10 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
                                         ACTION_PLAY_FROM_SEARCH | ACTION_PLAY_FROM_URI | ACTION_SKIP_TO_PREVIOUS |
                                         ACTION_SKIP_TO_NEXT | ACTION_SKIP_TO_QUEUE_ITEM | ACTION_REWIND | ACTION_FAST_FORWARD |
                                         ACTION_SEEK_TO | ACTION_SET_REPEAT_MODE | ACTION_SET_SHUFFLE_MODE;
+        // While the app is on screen and nothing is loaded, the session briefly reports playing, every
+        // IDLE_PULSE_INTERVAL ms for IDLE_PULSE_LENGTH ms - see pulseIdlePlayback()
+        private static final long IDLE_PULSE_INTERVAL = 9000;
+        private static final long IDLE_PULSE_LENGTH = 1000;
         private final Collection<ListenerRef<MediaSessionCallback.Listener>> listeners =
                         new LinkedList<>();
         private final MediaLib lib;
@@ -184,6 +188,9 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
         private boolean idlePlaceholder;
         private AudioFocusRequestCompat holdFocusReq;
         private boolean focusHeld;
+        // True while the session briefly reports playing to claim the media buttons (pulseIdlePlayback)
+        private boolean idlePulse;
+        private long lastIdlePulse;
 
         /** Diagnostics: the latest session events, shown on the YouTube screen. */
         public interface EventSink {
@@ -631,8 +638,10 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
                 int st = state.getState();
 
                 // While nothing is loaded, the session is kept in the paused state (see
-                // setKeepSessionActive), so treat it as "stopped" and resume the last item
-                if ((st == STATE_PAUSED) && ((getEngine() == null) || (getEngine().getSource() == null))) {
+                // setKeepSessionActive), or briefly reports playing (see pulseIdlePlayback): treat both as
+                // "stopped" and resume the last item
+                if (((st == STATE_PAUSED) || (st == STATE_PLAYING)) &&
+                                ((getEngine() == null) || (getEngine().getSource() == null))) {
                         st = STATE_STOPPED;
                 }
 
@@ -832,7 +841,10 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
                 }
                 updateFocusHold();
                 updateIdlePlaceholder();
-                if (keep) claimMediaButtons();
+                if (keep) {
+                        claimMediaButtons();
+                        pulseIdlePlayback();
+                }
         }
 
         /**
@@ -862,6 +874,7 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
          * the audio focus. Called regularly while the app is on screen.
          */
         public void refreshMediaButtons() {
+                pulseIdlePlayback();
                 // Leave it alone while anything is playing, so as not to interrupt or quieten it
                 if (!keepSessionActive || isPlaying() || webAudioPlaying || (audioManager == null) ||
                                 audioManager.isMusicActive()) return;
@@ -904,6 +917,53 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
                         Log.e(ex, "Failed to claim media buttons");
                         if (track != null) track.release();
                 }
+        }
+
+
+        /**
+         * Android and the car deliver the media buttons to the app that played audio most recently, and
+         * the car makes its current media source only of a session that reports playing: an app that
+         * hasn't played anything yet receives nothing, however active its session is and whatever it
+         * says. So, while the app is on screen and nothing is loaded, the session briefly reports
+         * playing, with a moment of real silence behind it: Fermata becomes the app that played most
+         * recently - the car's current media source. Once the pulse is over, the session is paused again
+         * - the state the car keeps delivering its buttons to, as to any media app paused in the
+         * background.
+         */
+        private void pulseIdlePlayback() {
+                if (!keepSessionActive || idlePulse || isPlaying() || webAudioPlaying) return;
+                int st = currentState.getState();
+                if ((st == STATE_PLAYING) || (st == STATE_CONNECTING) || (st == STATE_BUFFERING)) return;
+                // A really paused item already receives the buttons: don't make it flash as playing
+                MediaEngine eng = getEngine();
+                if ((eng != null) && (eng.getSource() != null) && (st == STATE_PAUSED)) return;
+                long now = android.os.SystemClock.elapsedRealtime();
+                if ((now - lastIdlePulse) < IDLE_PULSE_INTERVAL) return;
+                lastIdlePulse = now;
+                idlePulse = true;
+                ev("idle pulse");
+                // The silence must play while the session reports playing: it's what makes the system
+                // treat the session's playing state as real playback
+                claimMediaButtons();
+                setPlaybackState(new PlaybackStateCompat.Builder()
+                                .setActions(SUPPORTED_ACTIONS)
+                                .setState(STATE_PLAYING, currentState.getPosition(), 1.0f).build(), false);
+                handler.postDelayed(() -> {
+                        if (!idlePulse) return;
+                        idlePulse = false;
+                        if (!keepSessionActive) return;
+                        // Real playback (or a real pause) has taken over meanwhile: don't touch its state -
+                        // just re-publish it, as the pulse has kept Fermata's own UI out of it
+                        MediaEngine e = getEngine();
+                        if ((e != null) && (e.getSource() != null)) {
+                                setPlaybackState(currentState);
+                                return;
+                        }
+                        setPlaybackState(new PlaybackStateCompat.Builder()
+                                        .setActions(SUPPORTED_ACTIONS)
+                                        .setState(STATE_PAUSED, currentState.getPosition(), 1.0f).build(), false);
+                        service.updateNotification(STATE_STOPPED, getCurrentItem());
+                }, IDLE_PULSE_LENGTH);
         }
 
         /**
@@ -1671,8 +1731,9 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
                 if (st == STATE_PLAYING) {
                         // Starting to play takes over from the most recent other app, whether or not the session was
                         // active (it is from the start, and a stop or engine switch deactivates it). Moving on to
-                        // another item doesn't: Fermata hasn't given up playing in between.
-                        if (!playing) PreviousMediaApp.record(lib.getContext(), lib.getPrefs());
+                        // another item doesn't: Fermata hasn't given up playing in between. The idle pulse (see
+                        // pulseIdlePlayback) is not a playback: it takes over nothing.
+                        if (!playing && !idlePulse) PreviousMediaApp.record(lib.getContext(), lib.getPrefs());
                         playing = true;
                         // Publish resumed playback through an active session so system media controls can discover it
                         if (!session.isActive()) setSessionActive(true);
@@ -1680,9 +1741,11 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
                         playing = false;
                 }
                 session.setPlaybackState(sessionState(state));
-                updateFocusHold();
+                // While pulsing, the state is for the car only: keep the audio focus held and keep Fermata's
+                // own UI out of it, so that its play button doesn't flash
+                if (!idlePulse) updateFocusHold();
                 if (updateNotification) service.updateNotification(state.getState(), getCurrentItem());
-                fireBroadcastEvent(l -> l.onPlaybackStateChanged(this, state));
+                if (!idlePulse) fireBroadcastEvent(l -> l.onPlaybackStateChanged(this, state));
 
                 if (state.getState() == STATE_PLAYING) {
                         MediaEngine engine = getEngine();
