@@ -1,0 +1,950 @@
+diff -ruN a/fermata/src/main/java/me/aap/fermata/action/Action.java b/fermata/src/main/java/me/aap/fermata/action/Action.java
+--- a/fermata/src/main/java/me/aap/fermata/action/Action.java	2026-12-23 00:33:42.622816390 +0000
++++ b/fermata/src/main/java/me/aap/fermata/action/Action.java	2026-12-23 00:33:42.643816473 +0000
+@@ -50,7 +50,7 @@
+ 	VOLUME_DOWN(R.string.action_vol_down, new VolumeHandler(ADJUST_LOWER)),
+ 	VOLUME_MUTE_UNMUTE(R.string.action_vol_mute_unmute, new VolumeHandler(ADJUST_TOGGLE_MUTE)),
+ 	ACTIVATE_VOICE_CTRL(R.string.action_activate_voice_ctrl,
+-			m(cb -> cb.getAssistant().startVoiceAssistant())),
++			m(cb -> cb.getAssistant().toggleVoiceAssistant())),
+ 	MENU(R.string.action_menu, a(a -> a.getNavBarMediator().showMenu(a))),
+ 	CP_MENU(R.string.action_cp_menu, a(a -> {
+ 		var cp = a.getControlPanel();
+diff -ruN a/fermata/src/main/java/me/aap/fermata/media/service/MediaSessionCallbackAssistant.java b/fermata/src/main/java/me/aap/fermata/media/service/MediaSessionCallbackAssistant.java
+--- a/fermata/src/main/java/me/aap/fermata/media/service/MediaSessionCallbackAssistant.java	2026-12-23 00:33:42.624816398 +0000
++++ b/fermata/src/main/java/me/aap/fermata/media/service/MediaSessionCallbackAssistant.java	2026-12-23 00:33:42.644816477 +0000
+@@ -11,7 +11,8 @@
+  */
+ public interface MediaSessionCallbackAssistant {
+ 
+-	default void startVoiceAssistant(){}
++	/** Turns the voice control on, or off again if it's on. */
++	default void toggleVoiceAssistant(){}
+ 
+ 	@NonNull
+ 	default FutureSupplier<MediaLib.PlayableItem> getPrevPlayable(Item i) {
+diff -ruN a/fermata/src/main/java/me/aap/fermata/ui/activity/GridOverlay.java b/fermata/src/main/java/me/aap/fermata/ui/activity/GridOverlay.java
+--- a/fermata/src/main/java/me/aap/fermata/ui/activity/GridOverlay.java	2026-12-23 00:33:42.624816398 +0000
++++ b/fermata/src/main/java/me/aap/fermata/ui/activity/GridOverlay.java	2026-12-23 00:33:42.644816477 +0000
+@@ -40,7 +40,10 @@
+         private static final Pattern SHOW_TAGS =
+                         Pattern.compile("^(?:(?:show|open)(?: the)? )?(?:numbers|tags)$");
+         private static final Pattern HIDE = Pattern.compile(
+-                        "^(?:(?:hide|close)(?: the)?(?: grid| numbers| tags)?|stop listening)$");
++                        "^(?:(?:hide|close)(?: the)?(?: grid| numbers| tags)?)$");
++        /** Ends the voice control altogether, in the grid or out of it. */
++        private static final Pattern STOP = Pattern.compile(
++                        "^(?:stop (?:listening|voice control)|(?:turn|switch) (?:the )?voice control off|voice control off)$");
+         private static final Pattern NUM = Pattern.compile(
+                         "^(?:(zoom(?: in)?(?: to| on)?|hold|long press|double(?: tap| click)?|tap|click|press|number) )?" +
+                                         "([a-z0-9]+(?:[ -][a-z]+)?)$");
+@@ -106,6 +109,7 @@
+ 
+         /** True if one of the recognized variants asks to open the grid or the tags. */
+         static boolean isOpenCommand(List<String> results) {
++                if (results == null) return false;
+                 for (String s : results) {
+                         String c = clean(s);
+                         if (SHOW_GRID.matcher(c).matches() || SHOW_TAGS.matcher(c).matches()) return true;
+@@ -113,6 +117,15 @@
+                 return false;
+         }
+ 
++        /** True if one of the recognized variants asks to stop the voice control ("stop listening"). */
++        static boolean isStopCommand(List<String> results) {
++                if (results == null) return false;
++                for (String s : results) {
++                        if (STOP.matcher(clean(s)).matches()) return true;
++                }
++                return false;
++        }
++
+         void open(List<String> results, String lang) {
+                 root.addView(this, new ViewGroup.LayoutParams(-1, -1));
+                 intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+@@ -125,11 +138,21 @@
+                 listen(400);
+         }
+ 
++        /** Closes the grid: the voice control is over. */
+         void close() {
++                close(false);
++        }
++
++        /**
++         * @param hidden true if the grid was closed by "hide" or "close", so that the voice control goes on
++         *               listening for commands
++         */
++        private void close(boolean hidden) {
+                 if (closed) return;
+                 closed = true;
+                 if (recognizer != null) recognizer.destroy();
+                 root.removeView(this);
++                activity.gridClosed(hidden);
+         }
+ 
+         private void handle(List<String> results) {
+@@ -145,8 +168,10 @@
+         }
+ 
+         private boolean run(String c) {
+-                if (HIDE.matcher(c).matches()) {
++                if (STOP.matcher(c).matches()) {
+                         close();
++                } else if (HIDE.matcher(c).matches()) {
++                        close(true);
+                 } else if (SHOW_GRID.matcher(c).matches()) {
+                         tagMode = false;
+                         zoom.clear();
+@@ -419,6 +444,7 @@
+                 if (!closed) {
+                         closed = true;
+                         if (recognizer != null) recognizer.destroy();
++                        activity.gridClosed(false);
+                 }
+         }
+ 
+diff -ruN a/fermata/src/main/java/me/aap/fermata/ui/activity/MainActivityDelegate.java b/fermata/src/main/java/me/aap/fermata/ui/activity/MainActivityDelegate.java
+--- a/fermata/src/main/java/me/aap/fermata/ui/activity/MainActivityDelegate.java	2026-12-23 00:33:42.624816398 +0000
++++ b/fermata/src/main/java/me/aap/fermata/ui/activity/MainActivityDelegate.java	2026-12-23 00:33:42.644816477 +0000
+@@ -176,6 +176,13 @@
+         private SpeechListener speechListener;
+         private GridOverlay gridOverlay;
+         private VoiceCommandHandler voiceCommandHandler;
++        /** True from the moment the voice control is turned on until it's turned off again; it keeps listening in between. */
++        private boolean voiceControlOn;
++        /**
++         * The state the player was in when the voice control last asked it to pause. Nothing else having
++         * happened since, the player is started again from it when the voice control is turned off.
++         */
++        private PlaybackStateCompat voicePlaybackState;
+         private static final long MEDIA_BUTTONS_REFRESH_INTERVAL = 500;
+         private final Runnable refreshMediaButtons = new Runnable() {
+                 @Override
+@@ -426,7 +433,14 @@
+                 // set to "Activate voice control") reaching the app. A web page that keeps playing or was
+                 // just paused hands them away: let the media service take the buttons back.
+                 getMediaServiceBinder().getMediaSessionCallback().reclaimMediaButtons();
+-                closeGrid();
++                // The microphone doesn't stay on while the app is not on screen
++                ActivityFragment f = getActiveFragment();
++                // A screen that pauses its content when the app is left (e.g. YouTube with "pause on leave")
++                // keeps it paused: the playback is not started again here
++                if ((f instanceof MainActivityFragment) && !((MainActivityFragment) f).resumeVoicePausedPlaybackOnLeave()) {
++                        voicePlaybackState = null;
++                }
++                stopVoiceAssistant();
+                 for (FermataAddon addon : AddonManager.get().getAddons()) {
+                         if (addon instanceof FermataActivityAddon)
+                                 ((FermataActivityAddon) addon).onActivityPause(this);
+@@ -437,7 +451,7 @@
+         public void onActivityDestroy() {
+                 super.onActivityDestroy();
+                 getHandler().removeCallbacks(refreshMediaButtons);
+-                closeGrid();
++                stopVoiceAssistant();
+                 handler.close();
+                 getMediaServiceBinder().getMediaSessionCallback().removeAssistant(this);
+                 getPrefs().removeBroadcastListener(this);
+@@ -848,8 +862,23 @@
+         }
+ 
+         private void closeGrid() {
+-                if (gridOverlay != null) gridOverlay.close();
++                GridOverlay g = gridOverlay;
++                // Forgotten first, so that gridClosed() knows the grid was closed here and not by a command
+                 gridOverlay = null;
++                if (g != null) g.close();
++        }
++
++        /**
++         * The grid has closed on its own. After "hide" or "close" the voice control goes on listening for
++         * commands; after "stop listening" or a failure it's over.
++         */
++        void gridClosed(boolean hidden) {
++                if (gridOverlay == null) return;
++                gridOverlay = null;
++                if (!voiceControlOn) return;
++                pauseVoicePlayback();
++                if (hidden) listenVoiceCommand();
++                else stopVoiceAssistant();
+         }
+ 
+         private void openGrid(List<String> cmd, String lang) {
+@@ -857,15 +886,83 @@
+                 if (getAppActivity().getWindow().getDecorView() instanceof ViewGroup root) {
+                         gridOverlay = new GridOverlay(this, getContext(), root);
+                         gridOverlay.open(cmd, lang);
++                } else if (voiceControlOn) {
++                        listenVoiceCommand();
+                 }
+         }
+ 
+-        public void startVoiceAssistant() {
++        /**
++         * Turns the voice control on, or off again if it's on. While it's on, the microphone keeps listening:
++         * every command is run as soon as it's said, until the voice control is turned off this way, "stop
++         * listening" is said (see {@link GridOverlay#isStopCommand}) or the app is left.
++         */
++        public void toggleVoiceAssistant() {
++                if (voiceControlOn) stopVoiceAssistant();
++                else startVoiceControl();
++        }
++
++        public boolean isVoiceControlOn() {
++                return voiceControlOn;
++        }
++
++        private void startVoiceControl() {
++                voiceControlOn = true;
++                // A one-off dictation (e.g. started from the mic of a web page) ends here, and gives the playback back
++                if (speechListener != null) speechListener.destroy();
++                voicePlaybackState = null;
++                pauseVoicePlayback();
++                listenVoiceCommand();
++        }
++
++        /** Listens for one command and hands it to wherever it's to be run: the page shown now, or the app. */
++        private void listenVoiceCommand() {
+                 ActivityFragment f = getActiveFragment();
+                 if (!(f instanceof MainActivityFragment) || !((MainActivityFragment) f).startVoiceAssistant())
+                         voiceSearch(getCurrentFocus());
+         }
+ 
++        /** Turns the voice control off: the grid is closed, the microphone is switched off and the playback is given back. */
++        private void stopVoiceAssistant() {
++                if (!voiceControlOn) return;
++                voiceControlOn = false;
++                ActivityFragment f = getActiveFragment();
++                if (f instanceof MainActivityFragment) ((MainActivityFragment) f).stopVoiceAssistant();
++                closeGrid();
++                if (speechListener != null) speechListener.destroy();
++                MediaSessionCallback cb = getMediaSessionCallback();
++                PlaybackStateCompat before = voicePlaybackState;
++                voicePlaybackState = null;
++                if (before == null) return;
++                PlaybackStateCompat state = cb.getPlaybackState();
++                // The player is still paused, and has reported something since it was asked to pause
++                if ((state.getState() == PlaybackStateCompat.STATE_PAUSED) && (state != before)) {
++                        cb.onPlay();
++                }
++        }
++
++        /**
++         * Keeps the player paused for as long as the voice control is on: what was playing when it was
++         * turned on, and whatever starts playing meanwhile (e.g. by a command), for the microphone would
++         * hear it. It's started again when the voice control is turned off.
++         */
++        private void pauseVoicePlayback() {
++                MediaSessionCallback cb = getMediaSessionCallback();
++                if (!cb.isPlaying()) return;
++                PlaybackStateCompat state = cb.getPlaybackState();
++                // Asked already: the player reports the pause a moment later
++                if (state == voicePlaybackState) return;
++                MediaEngine eng = cb.getEngine();
++                if ((eng == null) || !eng.canPause()) return;
++                voicePlaybackState = state;
++                cb.onPause();
++        }
++
++        /** True while the page shown is still busy with the last command, e.g. speaking its answer. */
++        private boolean isVoiceFeedbackSpeaking() {
++                ActivityFragment f = getActiveFragment();
++                return (f instanceof MainActivityFragment) && ((MainActivityFragment) f).isVoiceFeedbackSpeaking();
++        }
++
+         private VoiceCommandHandler voiceHandler() {
+                 VoiceCommandHandler h = voiceCommandHandler;
+                 if (h == null) h = voiceCommandHandler = new VoiceCommandHandler(this);
+@@ -907,6 +1004,7 @@
+         }
+ 
+         public FutureSupplier<List<String>> startSpeechRecognizer(String locale, boolean textInput) {
++                String lang = (locale == null) ? getPrefs().getVoiceControlLang(this) : locale;
+                 FutureSupplier<int[]> check =
+                                 isCarActivityNotMirror() ? completed(new int[]{PERMISSION_GRANTED}) :
+                                                 getAppActivity().checkPermissions(Manifest.permission.RECORD_AUDIO);
+@@ -916,11 +1014,19 @@
+                 }).onFailure(err -> {
+                         Log.e(err, "Failed to request RECORD_AUDIO permission");
+                         showAlert(getContext(), R.string.err_no_audio_record_perm);
++                        // Nothing will listen: the voice control can't be on
++                        if (voiceControlOn) stopVoiceAssistant();
+                 }).then(v -> {
+                         closeGrid();
+-                        if (speechListener != null) speechListener.destroy();
++                        // While the voice control is on, the recognizer that is already running takes the next
++                        // command, unless it listens in another language (e.g. the chat's) or this is a one-off
++                        // text input
++                        SpeechListener l = speechListener;
++                        if (voiceControlOn && !textInput && (l != null) && l.continuous && l.lang.equals(lang)) {
++                                return l.nextCommand();
++                        }
++                        if (l != null) l.destroy();
+                         Promise<List<String>> p = new Promise<>();
+-                        String lang = (locale == null) ? getPrefs().getVoiceControlLang(this) : locale;
+                         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                         i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+                         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
+@@ -928,7 +1034,7 @@
+                         // Don't cut the person off when they pause to think
+                         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L);
+                         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L);
+-                        speechListener = new SpeechListener(p, textInput);
++                        speechListener = new SpeechListener(p, textInput, voiceControlOn && !textInput, lang);
+                         speechListener.start(i);
+                         return p;
+                 });
+@@ -1135,6 +1241,7 @@
+                         if (isVideoMode()) setBrightness(getPrefs().getBrightnessPref());
+                 } else if (prefs.contains(VOICE_CONTROl_ENABLED)) {
+                         if (!getPrefs().getVoiceControlEnabledPref()) {
++                                stopVoiceAssistant();
+                                 getPrefs().applyBooleanPref(VOICE_CONTROl_FB, false);
+                                 return;
+                         }
+@@ -1298,21 +1405,31 @@
+         }
+ 
+         private final class SpeechListener implements RecognitionListener {
+-                private final Promise<List<String>> promise;
++                private Promise<List<String>> promise;
+                 private final boolean textInput;
++                /** True while the voice control is on: the next command is listened for after each one. */
++                private final boolean continuous;
++                private final String lang;
+                 private final SpeechRecognizer recognizer;
+                 private final MaterialTextView text;
+                 private PlaybackStateCompat playbackState;
+                 /** How long to keep listening for the first words before giving up. */
+                 private static final long LISTEN_MS = 10000;
++                /** How long to wait for the page to stop talking before the microphone is switched on anyway. */
++                private static final long FEEDBACK_MS = 600000;
+                 private Intent intent;
+                 private long startTime;
+                 private boolean menuShown;
++                private boolean destroyed;
++                private int errors;
+                 private View banner;
+ 
+-                private SpeechListener(Promise<List<String>> promise, boolean textInput) {
++                private SpeechListener(Promise<List<String>> promise, boolean textInput, boolean continuous,
++                                                                                                                                                        String lang) {
+                         this.promise = promise;
+                         this.textInput = textInput;
++                        this.continuous = continuous;
++                        this.lang = lang;
+                         recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
+                         recognizer.setRecognitionListener(this);
+                         text = new MaterialTextView(getContext());
+@@ -1320,7 +1437,10 @@
+ 
+                 void start(Intent i) {
+                         var cb = getMediaSessionCallback();
+-                        if (cb.isPlaying()) {
++                        // The playback paused for the voice control is resumed when the voice control is turned off
++                        if (continuous || !cb.isPlaying()) {
++                                playbackState = null;
++                        } else {
+                                 var eng = cb.getEngine();
+                                 if ((eng != null) && eng.canPause()) {
+                                         cb.onPause();
+@@ -1328,8 +1448,6 @@
+                                 } else {
+                                         playbackState = null;
+                                 }
+-                        } else {
+-                                playbackState = null;
+                         }
+                         intent = i;
+                         startTime = SystemClock.uptimeMillis();
+@@ -1337,10 +1455,12 @@
+                 }
+ 
+                 void destroy() {
++                        if (destroyed) return;
++                        destroyed = true;
+                         removeBanner();
+                         MediaSessionCallback cb = getMediaSessionCallback();
+                         PlaybackStateCompat state = cb.getPlaybackState();
+-                        if ((playbackState != null) && (state.getState() == PlaybackStateCompat.STATE_PAUSED)) {
++                        if (!continuous && (playbackState != null) && (state.getState() == PlaybackStateCompat.STATE_PAUSED)) {
+                                 if ((state == playbackState) || (state.getPosition() != playbackState.getPosition())) {
+                                         cb.onPlay();
+                                 }
+@@ -1351,6 +1471,31 @@
+                         if (speechListener == this) speechListener = null;
+                 }
+ 
++                /**
++                 * The next command of the voice control: the recognizer starts listening again and the returned
++                 * future is completed by what's said then.
++                 */
++                FutureSupplier<List<String>> nextCommand() {
++                        Promise<List<String>> p = promise = new Promise<>();
++                        listen(300);
++                        return p;
++                }
++
++                /** Starts listening again after a moment, unless the voice control has been turned off meanwhile. */
++                private void listen(long delay) {
++                        postDelayed(() -> {
++                                if (destroyed || (speechListener != this)) return;
++                                try {
++                                        recognizer.cancel();
++                                        recognizer.startListening(intent);
++                                } catch (Exception ex) {
++                                        Log.e(ex, "Failed to restart speech recognition");
++                                        promise.completeExceptionally(ex);
++                                        closeBanner();
++                                }
++                        }, delay);
++                }
++
+                 @Override
+                 public void onReadyForSpeech(Bundle params) {
+                         if (menuShown) return; // listening was restarted, the menu is still there
+@@ -1409,8 +1554,35 @@
+                         tapOnceLaidOut(img);
+                 }
+ 
++                /** This listener is over: the voice control as well, or just a one-off text input made during it. */
+                 private void closeBanner() {
+-                        destroy();
++                        if (!continuous) {
++                                boolean resume = voiceControlOn;
++                                destroy();
++                                if (resume) listenVoiceCommand();
++                        } else if (voiceControlOn) {
++                                stopVoiceAssistant(); // also destroys this listener
++                        } else {
++                                destroy();
++                        }
++                }
++
++                /**
++                 * Listens for the next command, once the page has stopped talking about the last one (e.g. the
++                 * answer of the chat): the microphone would hear it otherwise.
++                 *
++                 * @param since when the last command was run, to not wait for the page forever
++                 */
++                private void listenAgain(long delay, long since) {
++                        postDelayed(() -> {
++                                if (destroyed || (speechListener != this) || !voiceControlOn) return;
++                                pauseVoicePlayback();
++                                if (isVoiceFeedbackSpeaking() && (SystemClock.uptimeMillis() - since < FEEDBACK_MS)) {
++                                        listenAgain(250, since);
++                                        return;
++                                }
++                                listenVoiceCommand();
++                        }, delay);
+                 }
+ 
+                 private void removeBanner() {
+@@ -1457,16 +1629,26 @@
+ 
+                 @Override
+                 public void onResults(Bundle b) {
++                        if (destroyed) return;
++                        errors = 0;
+                         List<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+-                        if (!textInput && (r != null) && GridOverlay.isOpenCommand(r)) {
+-                                var lang = intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE);
+-                                destroy(); // also cancels the promise
++                        if (!textInput && GridOverlay.isOpenCommand(r)) {
++                                destroy(); // also cancels the promise; the voice control goes on in the grid
+                                 openGrid(r, lang);
+                                 return;
+                         }
++                        if (continuous && GridOverlay.isStopCommand(r)) {
++                                stopVoiceAssistant(); // also destroys this listener
++                                return;
++                        }
+                         if ((r != null) && !r.isEmpty()) text.setText(r.get(0));
+-                        postDelayed(this::closeBanner, 1000);
+-                        promise.complete(r);
++                        if (continuous) {
++                                promise.complete(r); // runs the command
++                                listenAgain(300, SystemClock.uptimeMillis());
++                        } else {
++                                postDelayed(this::closeBanner, 1000);
++                                promise.complete(r);
++                        }
+                 }
+ 
+                 @Override
+@@ -1477,21 +1659,21 @@
+ 
+                 @Override
+                 public void onError(int error) {
+-                        // The recognizer gives up after a few seconds of silence. Keep listening until LISTEN_MS has passed.
+-                        if (((error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) || (error == SpeechRecognizer.ERROR_NO_MATCH)) &&
+-                                        (intent != null) && (speechListener == this) &&
+-                                        (SystemClock.uptimeMillis() - startTime < LISTEN_MS - 500)) {
+-                                postDelayed(() -> {
+-                                        if (speechListener != this) return;
+-                                        try {
+-                                                recognizer.cancel();
+-                                                recognizer.startListening(intent);
+-                                        } catch (Exception ex) {
+-                                                Log.e(ex, "Failed to restart speech recognition");
+-                                                promise.completeExceptionally(ex);
+-                                                closeBanner();
+-                                        }
+-                                }, 150);
++                        if (destroyed) return;
++                        boolean silence = (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) ||
++                                        (error == SpeechRecognizer.ERROR_NO_MATCH);
++                        // The recognizer gives up after a few seconds of silence. Keep listening: while the voice
++                        // control is on, or until LISTEN_MS has passed.
++                        if (silence && (intent != null) && (speechListener == this) &&
++                                        (continuous || (SystemClock.uptimeMillis() - startTime < LISTEN_MS - 500))) {
++                                errors = 0;
++                                listen(150);
++                                return;
++                        }
++                        // The recognizer fails now and then, e.g. when it's restarted too quickly: keep going
++                        if (continuous && (error != SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) &&
++                                        (++errors <= 8)) {
++                                listen(800);
+                                 return;
+                         }
+ 
+@@ -1511,6 +1693,8 @@
+ 
+                 @Override
+                 public void onRmsChanged(float rmsdB) {
++                        // Comes every moment while listening: notices at once whatever starts playing meanwhile
++                        if (continuous) pauseVoicePlayback();
+                 }
+ 
+                 @Override
+diff -ruN a/fermata/src/main/java/me/aap/fermata/ui/fragment/FloatingButtonMediator.java b/fermata/src/main/java/me/aap/fermata/ui/fragment/FloatingButtonMediator.java
+--- a/fermata/src/main/java/me/aap/fermata/ui/fragment/FloatingButtonMediator.java	2026-12-23 00:33:42.624816398 +0000
++++ b/fermata/src/main/java/me/aap/fermata/ui/fragment/FloatingButtonMediator.java	2026-12-23 00:33:42.644816477 +0000
+@@ -50,7 +50,7 @@
+ 	public boolean onLongClick(View v) {
+ 		MainActivityDelegate a = MainActivityDelegate.get(v.getContext());
+ 		if (a.getPrefs().getVoiceControlFBPref()) {
+-			a.startVoiceAssistant();
++			a.toggleVoiceAssistant();
+ 			return true;
+ 		}
+ 		ActivityFragment f = a.getActiveFragment();
+diff -ruN a/fermata/src/main/java/me/aap/fermata/ui/fragment/MainActivityFragment.java b/fermata/src/main/java/me/aap/fermata/ui/fragment/MainActivityFragment.java
+--- a/fermata/src/main/java/me/aap/fermata/ui/fragment/MainActivityFragment.java	2026-12-23 00:33:42.624816398 +0000
++++ b/fermata/src/main/java/me/aap/fermata/ui/fragment/MainActivityFragment.java	2026-12-23 00:33:42.644816477 +0000
+@@ -66,11 +66,42 @@
+ 		return false;
+ 	}
+ 
++	/**
++	 * Listens for one spoken command and runs it. Called for every command while the voice control is on
++	 * (see {@link MainActivityDelegate#toggleVoiceAssistant()}).
++	 *
++	 * @return false if the voice control should listen for the app's commands instead
++	 */
+ 	public boolean startVoiceAssistant() {
+ 		return false;
+ 	}
+ 
+ 	/**
++	 * True while the page is still busy with the last command, e.g. speaking its answer: the voice control
++	 * switches the microphone on again only afterwards, or it would hear the page itself.
++	 */
++	public boolean isVoiceFeedbackSpeaking() {
++		return false;
++	}
++
++	/**
++	 * The voice control was turned off (see {@link MainActivityDelegate#toggleVoiceAssistant()}): the page
++	 * stops talking and no longer shows that it's listening (e.g. its microphone button).
++	 */
++	public void stopVoiceAssistant() {
++	}
++
++	/**
++	 * The app is being left while the voice control has paused the playback (see
++	 * {@link MainActivityDelegate#toggleVoiceAssistant()}): true if the playback is started again then.
++	 * A screen that pauses its content when the app is left (e.g. YouTube with "pause on leave") returns
++	 * false, so that it stays paused.
++	 */
++	public boolean resumeVoicePausedPlaybackOnLeave() {
++		return true;
++	}
++
++	/**
+ 	 * Runs a spoken command (that was said after switching to this fragment).
+ 	 *
+ 	 * @return false if the fragment isn't ready yet or doesn't support it
+diff -ruN a/fermata/src/main/res/values/strings.xml b/fermata/src/main/res/values/strings.xml
+--- a/fermata/src/main/res/values/strings.xml	2026-12-23 00:33:42.627816410 +0000
++++ b/fermata/src/main/res/values/strings.xml	2026-12-23 00:33:42.648816493 +0000
+@@ -142,7 +142,7 @@
+     <string name="voice_search">Voice search</string>
+     <string name="voice_control">Voice control</string>
+     <string name="voice_control_fb">Floating button</string>
+-    <string name="voice_control_sub_long">Activate voice control on long press</string>
++    <string name="voice_control_sub_long">Start and stop voice control on long press</string>
+     <string name="voice_control_subst">Word substitution</string>
+     <string name="voice_control_subst_sub">Replace a word with an another word or a phrase</string>
+     <string name="voice_control_subst_hint">on: play\noff: pause</string>
+diff -ruN a/modules/chat/src/main/java/me/aap/fermata/addon/chat/ChatFragment.java b/modules/chat/src/main/java/me/aap/fermata/addon/chat/ChatFragment.java
+--- a/modules/chat/src/main/java/me/aap/fermata/addon/chat/ChatFragment.java	2026-12-23 00:33:42.628816414 +0000
++++ b/modules/chat/src/main/java/me/aap/fermata/addon/chat/ChatFragment.java	2026-12-23 00:33:42.649816497 +0000
+@@ -57,6 +57,8 @@
+ 	private TextToSpeech tts;
+ 	private String chatLang;
+ 	private Pattern openPattern;
++	/** Voice messages whose answer is still to be spoken: the voice control keeps the microphone off until then */
++	private int voiceAnswers;
+ 	private AudioFocusRequestCompat audioFocusReq;
+ 
+ 	@Override
+@@ -126,6 +128,7 @@
+ 		});
+ 	}
+ 
++	// Listens for one message and sends it; called for every message while the voice control is on
+ 	@Override
+ 	public boolean startVoiceAssistant() {
+ 		ChatAddon a = AddonManager.get().getAddon(ChatAddon.class);
+@@ -165,6 +168,18 @@
+ 		return true;
+ 	}
+ 
++	// The answer to a voice message is still expected, or is being spoken
++	@Override
++	public boolean isVoiceFeedbackSpeaking() {
++		return voiceAnswers > 0;
++	}
++
++	// The voice control was turned off: the answer being spoken is cut off
++	@Override
++	public void stopVoiceAssistant() {
++		if (tts != null) tts.stop();
++	}
++
+ 	@Override
+ 	public boolean isVoiceCommandsSupported() {
+ 		return true;
+@@ -181,34 +196,37 @@
+ 
+ 	private void sendRequest(String text, boolean voice) {
+ 		if ((text == null) || isBlank(text = text.trim())) return;
++		if (voice) voiceAnswers++;
+ 		ChatGpt gpt = ChatGpt.getInstance();
+ 		gpt.addMessage(text, ChatGpt.Role.USER);
+ 		chat.sendRequest(gpt.getLastMessages(6)).onCompletion((resp, err) -> {
+-			if (err != null) {
+-				UiUtils.showAlert(requireContext(), "Request failed: " + err);
+-			} else {
+-				ChatGpt.getInstance().addMessage(resp, ChatGpt.Role.ASSISTANT);
+-				if (!voice) return;
+-				var addon = requireNonNull(AddonManager.get().getAddon(ChatAddon.class));
+-				var lang = addon.getGetChatLang();
+-				if ((tts == null) || !lang.equals(chatLang)) {
+-					if (tts != null) tts.close();
+-					tts = null;
+-					chatLang = lang;
+-					Locale locale = Locale.forLanguageTag(lang);
+-					TextToSpeech.create(requireContext(), locale).onCompletion((tts, terr) -> {
+-						if (terr != null) {
+-							UiUtils.showAlert(requireContext(), "TTS failed: " + terr);
+-						} else {
+-							this.tts = tts;
+-							speak(resp);
+-						}
+-					});
++				if (err != null) {
++					voiceAnswers--; // nothing will be spoken
++					UiUtils.showAlert(requireContext(), "Request failed: " + err);
+ 				} else {
+-					speak(resp);
++					ChatGpt.getInstance().addMessage(resp, ChatGpt.Role.ASSISTANT);
++					if (!voice) return;
++					var addon = requireNonNull(AddonManager.get().getAddon(ChatAddon.class));
++					var lang = addon.getGetChatLang();
++					if ((tts == null) || !lang.equals(chatLang)) {
++						if (tts != null) tts.close();
++						tts = null;
++						chatLang = lang;
++						Locale locale = Locale.forLanguageTag(lang);
++						TextToSpeech.create(requireContext(), locale).onCompletion((tts, terr) -> {
++							if (terr != null) {
++								voiceAnswers--; // nothing will be spoken
++								UiUtils.showAlert(requireContext(), "TTS failed: " + terr);
++							} else {
++								this.tts = tts;
++								speak(resp);
++							}
++						});
++					} else {
++						speak(resp);
++					}
+ 				}
+-			}
+-		});
++			});
+ 	}
+ 
+ 	private void speak(String text) {
+@@ -216,6 +234,7 @@
+ 		requestAudioFocus();
+ 		Cancellable interrupt = getActivityDelegate().interruptPlayback();
+ 		tts.speak(text).onCompletion((r, err) -> {
++			voiceAnswers--;
+ 			releaseAudioFocus();
+ 			if ((err != null) && !(err instanceof CancellationException))
+ 				UiUtils.showAlert(requireContext(), "TTS failed: " + err);
+@@ -304,8 +323,16 @@
+ 		@Override
+ 		public void enable(FloatingButton b, ActivityFragment f) {
+ 			b.setImageResource(me.aap.fermata.R.drawable.record_voice);
+-			b.setOnClickListener(v -> ((ChatFragment) f).startVoiceAssistant());
+-			b.setOnLongClickListener(v -> ((ChatFragment) f).startVoiceAssistant());
++			// Both turn the voice control on, or off again if it's on
++			b.setOnClickListener(v -> toggleVoiceControl(f));
++			b.setOnLongClickListener(v -> {
++				toggleVoiceControl(f);
++				return true;
++			});
++		}
++
++		private static void toggleVoiceControl(ActivityFragment f) {
++			MainActivityDelegate.get(f.getContext()).toggleVoiceAssistant();
+ 		}
+ 	}
+ }
+diff -ruN a/modules/web/src/main/java/me/aap/fermata/addon/web/FermataWebView.java b/modules/web/src/main/java/me/aap/fermata/addon/web/FermataWebView.java
+--- a/modules/web/src/main/java/me/aap/fermata/addon/web/FermataWebView.java	2026-12-23 00:33:42.632816430 +0000
++++ b/modules/web/src/main/java/me/aap/fermata/addon/web/FermataWebView.java	2026-12-23 00:33:42.653816513 +0000
+@@ -258,7 +258,13 @@
+ 		lastTrustedTap = SystemClock.uptimeMillis();
+ 	}
+ 
++	/** The mic button of the page: turns the voice control on, or off again if it's on. */
+ 	void voiceControl() {
++		WebVoice.toggle(this);
++	}
++
++	/** Listens for one spoken command of the page and runs it. */
++	void listenVoiceCommand() {
+ 		WebVoice.control(this);
+ 	}
+ 
+diff -ruN a/modules/web/src/main/java/me/aap/fermata/addon/web/WebBrowserFragment.java b/modules/web/src/main/java/me/aap/fermata/addon/web/WebBrowserFragment.java
+--- a/modules/web/src/main/java/me/aap/fermata/addon/web/WebBrowserFragment.java	2026-12-23 00:33:42.632816430 +0000
++++ b/modules/web/src/main/java/me/aap/fermata/addon/web/WebBrowserFragment.java	2026-12-23 00:33:42.653816513 +0000
+@@ -105,10 +105,24 @@
+ 		MainActivityDelegate a = MainActivityDelegate.get(v.getContext());
+ 		// A text field of the app is being typed in: leave it to the default voice input
+ 		if ((a == null) || a.getAppActivity().isInputActive()) return false;
+-		v.voiceControl();
++		v.listenVoiceCommand();
+ 		return true;
+ 	}
+ 
++	// The page may still be talking about the last command (see WebSpeech): the microphone waits
++	@Override
++	public boolean isVoiceFeedbackSpeaking() {
++		return WebSpeech.isTalking();
++	}
++
++	// The voice control was turned off: the page stops talking and its mic button isn't busy any more
++	@Override
++	public void stopVoiceAssistant() {
++		WebSpeech.stop();
++		FermataWebView v = getWebView();
++		if (v != null) WebVoice.idle(v);
++	}
++
+ 	@Override
+ 	public boolean runVoiceText(String text) {
+ 		FermataWebView v = getWebView();
+diff -ruN a/modules/web/src/main/java/me/aap/fermata/addon/web/WebSpeech.java b/modules/web/src/main/java/me/aap/fermata/addon/web/WebSpeech.java
+--- a/modules/web/src/main/java/me/aap/fermata/addon/web/WebSpeech.java	2026-12-23 00:33:42.633816434 +0000
++++ b/modules/web/src/main/java/me/aap/fermata/addon/web/WebSpeech.java	2026-12-23 00:33:42.653816513 +0000
+@@ -2,6 +2,7 @@
+ 
+ import android.content.Context;
+ import android.media.AudioAttributes;
++import android.os.SystemClock;
+ import android.speech.tts.TextToSpeech;
+ 
+ import java.util.ArrayList;
+@@ -15,11 +16,15 @@
+  * aloud.
+  */
+ public final class WebSpeech {
++	/** How long the engine may take to start talking after it got the text. */
++	private static final long START_MS = 1500;
+ 	private static final List<Pending> waiting = new ArrayList<>();
+ 	private static TextToSpeech tts;
+ 	private static boolean ready;
+ 	private static boolean failed;
+ 	private static int id;
++	/** When the engine last got text or was last heard speaking */
++	private static long spokenAt;
+ 
+ 	private WebSpeech() {
+ 	}
+@@ -49,6 +54,7 @@
+ 	/** Stops talking. */
+ 	public static synchronized void stop() {
+ 		waiting.clear();
++		spokenAt = 0;
+ 		if (ready && (tts != null)) tts.stop();
+ 	}
+ 
+@@ -56,6 +62,19 @@
+ 		return ready && (tts != null) && tts.isSpeaking();
+ 	}
+ 
++	/**
++	 * True while it's speaking or is about to: the engine takes a moment to start, and a long text is said
++	 * in parts, with short pauses between them. The voice control keeps the microphone off until then.
++	 */
++	public static synchronized boolean isTalking() {
++		long now = SystemClock.uptimeMillis();
++		if (isSpeaking()) {
++			spokenAt = now;
++			return true;
++		}
++		return !waiting.isEmpty() || (now - spokenAt < START_MS);
++	}
++
+ 	private static void init(Context ctx) {
+ 		try {
+ 			tts = new TextToSpeech(ctx, status -> {
+@@ -91,6 +110,7 @@
+ 	}
+ 
+ 	private static void say(String text, boolean queue) {
++		spokenAt = SystemClock.uptimeMillis();
+ 		// The engines refuse long texts: say them in parts
+ 		int max = Math.max(500, Math.min(3000, TextToSpeech.getMaxSpeechInputLength() - 200));
+ 		boolean first = !queue;
+diff -ruN a/modules/web/src/main/java/me/aap/fermata/addon/web/WebVoice.java b/modules/web/src/main/java/me/aap/fermata/addon/web/WebVoice.java
+--- a/modules/web/src/main/java/me/aap/fermata/addon/web/WebVoice.java	2026-12-23 00:33:42.633816434 +0000
++++ b/modules/web/src/main/java/me/aap/fermata/addon/web/WebVoice.java	2026-12-23 00:33:42.653816513 +0000
+@@ -449,6 +449,11 @@
+ 	// Listening
+ 	// ---------------------------------------------------------------------------------------------
+ 
++	/** The mic button of a page: turns the voice control on, or off again if it's on. */
++	public static void toggle(FermataWebView web) {
++		MainActivityDelegate.get(web.getContext()).toggleVoiceAssistant();
++	}
++
+ 	/** Listens for a command and runs it. */
+ 	public static void control(FermataWebView web) {
+ 		listen(web, text -> {
+@@ -568,7 +573,8 @@
+ 			show(web, "Listening...", 15000);
+ 			busy(web, true);
+ 			a.startSpeechRecognizer(null, false).main().onCompletion((q, err) -> {
+-				busy(web, false);
++				// The mic stays busy for as long as the voice control is on: it listens again right away
++				busy(web, a.isVoiceControlOn());
+ 				if (err instanceof java.util.concurrent.CancellationException) {
+ 					show(web, "", 1); // replaced by the grid overlay
+ 				} else if (err != null) {
+@@ -598,6 +604,11 @@
+ 				", " + ms + ");", null);
+ 	}
+ 
++	/** The mic button of the page shows that nothing is listening any more. */
++	public static void idle(FermataWebView web) {
++		busy(web, false);
++	}
++
+ 	private static void busy(FermataWebView web, boolean busy) {
+ 		web.evaluateJavascript("window.__fermataDict && window.__fermataDict.busy(" + busy + ");", null);
+ 	}
+diff -ruN a/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeFragment.java b/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeFragment.java
+--- a/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeFragment.java	2026-12-23 00:33:42.633816434 +0000
++++ b/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeFragment.java	2026-12-23 00:33:42.653816513 +0000
+@@ -224,8 +224,9 @@
+ 		return false;
+ 	}
+ 
+-	// Voice control on the YouTube screen (e.g. a long press of a key set to "Activate voice control"):
+-	// listen for "search ..." or "select/choose/play ..." instead of the generic voice search
++	// Voice control on the YouTube screen (e.g. a long press of the floating button or of a key set to
++	// "Activate voice control"): listen for "search ..." or "select/choose/play ..." instead of the generic
++	// voice search. Called for every command while the voice control is on.
+ 	@Override
+ 	public boolean startVoiceAssistant() {
+ 		YoutubeWebView v = getWebView();
+@@ -234,6 +235,21 @@
+ 		return true;
+ 	}
+ 
++	// The voice control was turned off: the mic button of the page isn't busy any more
++	@Override
++	public void stopVoiceAssistant() {
++		super.stopVoiceAssistant();
++		YoutubeWebView v = getWebView();
++		if (v != null) v.micIdle();
++	}
++
++	// With "pause on leave", the video that the voice control has paused stays paused while the app is not
++	// on screen, like a video paused when the app is left
++	@Override
++	public boolean resumeVoicePausedPlaybackOnLeave() {
++		return !(getAddon() instanceof YoutubeAddon addon) || !addon.pauseOnLeave();
++	}
++
+ 	// Voice commands said after "YouTube tab" (e.g. "go to the YouTube tab and search for cats")
+ 	@Override
+ 	public boolean runVoiceText(String text) {
+diff -ruN a/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeJsInterface.java b/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeJsInterface.java
+--- a/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeJsInterface.java	2026-12-23 00:33:42.633816434 +0000
++++ b/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeJsInterface.java	2026-12-23 00:33:42.653816513 +0000
+@@ -62,7 +62,7 @@
+ 				break;
+ 			case JS_VOICE:
+ 				Log.d("Voice requested");
+-				getYoutubeWebView().listenAndPlay();
++				getYoutubeWebView().toggleVoiceControl();
+ 				break;
+ 			case JS_VIDEO_QUALITIES:
+ 				Log.d("Video qualities: ", data);
+diff -ruN a/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeWebView.java b/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeWebView.java
+--- a/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeWebView.java	2026-12-23 00:33:42.633816434 +0000
++++ b/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeWebView.java	2026-12-23 00:33:42.653816513 +0000
+@@ -854,15 +854,30 @@
+ 		}
+ 	}
+ 
++	/** The mic button of the page: turns the voice control on, or off again if it's on. */
++	void toggleVoiceControl() {
++		MainActivityDelegate.get(getContext()).toggleVoiceAssistant();
++	}
++
++	/** The mic button of the page shows that nothing is listening any more. */
++	void micIdle() {
++		voiceScript("if (window.__fermataVoice) window.__fermataVoice.busy(false);");
++	}
++
++	// Listens for one command ("search ...", "next", a video title to play); called for every command
++	// while the voice control is on
+ 	void listenAndPlay() {
+ 		post(() -> {
+ 			WebSpeech.stop(); // or the microphone would hear it
+-			MainActivityDelegate.get(getContext()).getMediaSessionCallback().reassertFocus();
++			MainActivityDelegate a = MainActivityDelegate.get(getContext());
++			a.getMediaSessionCallback().reassertFocus();
+ 			voiceScript("if (window.__fermataVoice) { window.__fermataVoice.busy(true);" +
+ 					" window.__fermataVoice.msg('Listening...', 15000); }");
+-			MainActivityDelegate.get(getContext()).startSpeechRecognizer(null, false).main()
++			a.startSpeechRecognizer(null, false).main()
+ 					.onCompletion((q, err) -> {
+-						voiceScript("if (window.__fermataVoice) window.__fermataVoice.busy(false);");
++						// The mic stays busy for as long as the voice control is on: it listens again right away
++						voiceScript("if (window.__fermataVoice) window.__fermataVoice.busy(" +
++								a.isVoiceControlOn() + ");");
+ 						if (err instanceof java.util.concurrent.CancellationException) {
+ 							voiceMessage(""); // replaced by the grid overlay
+ 						} else if (err != null) {
