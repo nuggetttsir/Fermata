@@ -945,7 +945,8 @@ public class MainActivityDelegate extends ActivityDelegate
         /**
          * Runs a spoken command of the voice control that goes on listening. While something is playing,
          * the microphone may be hearing the playback itself, so what was said isn't taken for the title
-         * of something to play unless "play", "find" or "open" is said. The listening ends when the
+         * of something to play unless "play", "find" or "open" is said. Saying "play" ends the listening:
+         * the playback starts again, and nothing is listened for after. The listening also ends when the
          * command shows a tab with a voice control of its own (the web pages, the chat): what is said
          * there is answered by that control, started with the mic button, not by the commands of the app.
          */
@@ -956,6 +957,8 @@ public class MainActivityDelegate extends ActivityDelegate
                 boolean handled = h.handle(cmd, silent);
                 // "pause" and "stop" mean it: the playback isn't resumed when the listening is over
                 if (h.isPauseOrStop(cmd)) l.keepPaused();
+                // "play" starts the playback again: there is nothing left to listen for
+                else if (h.isPlay(cmd)) l.finishSoon();
                 if (!handled) l.show("? " + cmd);
                 if (isVoiceAssistantTab()) l.destroy();
         }
@@ -967,7 +970,8 @@ public class MainActivityDelegate extends ActivityDelegate
 
         /**
          * The voice control that, like the numbered grid, keeps on listening after every command, until
-         * "stop listening" is said, the screen is left, or the control that started it is used again.
+         * "stop listening" or "play" is said, the screen is left, or the control that started it is used
+         * again.
          */
         private void startVoiceControl(Consumer<List<String>> onCommand) {
                 startSpeechRecognizer(null, false, onCommand);
@@ -1001,8 +1005,8 @@ public class MainActivityDelegate extends ActivityDelegate
 
         /**
          * Starts the voice control that keeps on listening: what is said is passed to
-         * {@code onCommand}, command after command, until "stop listening" is said, the screen is left
-         * or the recognition keeps failing. The pill of the listening shows how to end it.
+         * {@code onCommand}, command after command, until "stop listening" or "play" is said, the screen
+         * is left or the recognition keeps failing. The pill of the listening shows how to end it.
          */
         public FutureSupplier<List<String>> startSpeechRecognizer(String locale, boolean textInput,
                                                                                                    @Nullable Consumer<List<String>> onCommand) {
@@ -1024,9 +1028,11 @@ public class MainActivityDelegate extends ActivityDelegate
                         i.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
                         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang);
                         i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                        // Don't cut the person off when they pause to think
-                        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L);
-                        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L);
+                        // A second of silence ends what was said, so that the commands are done fast. A
+                        // pause to think may cut it sooner than it used to: the rest of it is heard as
+                        // the next command, when the listening starts again right away
+                        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L);
+                        i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L);
                         speechListener = new SpeechListener(p, textInput, onCommand);
                         speechListener.start(i);
                         return p;
@@ -1436,7 +1442,7 @@ public class MainActivityDelegate extends ActivityDelegate
                 private Intent intent;
                 private long startTime;
                 private boolean menuShown;
-                /** The way out was said: nothing starts the listening again. */
+                /** The listening is over: nothing starts it again. */
                 private boolean stopping;
                 private View banner;
                 private int errors;
@@ -1515,6 +1521,15 @@ public class MainActivityDelegate extends ActivityDelegate
                 void keepPaused() {
                         playbackState = null;
                         playbackItem = null;
+                }
+
+                /**
+                 * Ends the listening a moment later, after what was said has been read: the way out
+                 * ("stop listening") and "play", which starts the playback again.
+                 */
+                void finishSoon() {
+                        stopping = true;
+                        postDelayed(this::closeBanner, 1000);
                 }
 
                 /** Shows the text in the listening pill. */
@@ -1647,8 +1662,7 @@ public class MainActivityDelegate extends ActivityDelegate
                                 errors = 0;
                                 // The way out, the same as from the numbered grid
                                 if (voiceHandler().isStopListening(r)) {
-                                        stopping = true;
-                                        postDelayed(this::closeBanner, 1000);
+                                        finishSoon();
                                         return;
                                 }
                                 onCommand.accept(r);
@@ -1657,7 +1671,7 @@ public class MainActivityDelegate extends ActivityDelegate
                                 // listening: it goes on again when the voice control is over. A command may
                                 // have ended it.
                                 if (speechListener == this) {
-                                        listen(300);
+                                        listen(150);
                                         // What was said could be read; the pill says again how to end
                                         int s = shown;
                                         postDelayed(() -> {

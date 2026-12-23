@@ -272,6 +272,13 @@ class VoiceCommandHandler {
 		return matches(aPause, cmd) || matches(aStop, cmd);
 	}
 
+	/** True for "play": it starts the playback again, so the listening is over after it. */
+	public boolean isPlay(String cmd) {
+		init();
+		cmd = subst(cmd);
+		return matches(aPlay, cmd);
+	}
+
 	/** @return the id of the fragment that the spoken location (folders, favorites, tv...) stands for */
 	@IdRes
 	private int locationFragment(String location, AddonManager amgr) {
