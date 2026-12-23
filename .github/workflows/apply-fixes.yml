@@ -33,10 +33,22 @@ jobs:
             exit 0
           fi
 
-          if git apply --3way "$PATCH"; then
+          # A full-replacement patch ("--- /dev/null") ships complete files: the ones it
+          # touches must be deleted first, whatever state the repository is in. A normal
+          # context patch is applied as before.
+          if grep -q '^--- /dev/null' "$PATCH"; then
+            grep -E '^\+\+\+ b/' "$PATCH" | sed -E 's|^\+\+\+ b/||' | while IFS= read -r f; do
+              if [ -n "$f" ] && [ "$f" != "/dev/null" ]; then rm -f "$f"; fi
+            done
+            APPLY_CMD="git apply --whitespace=nowarn $PATCH"
+          else
+            APPLY_CMD="git apply --3way $PATCH"
+          fi
+
+          if $APPLY_CMD || patch -p1 --forward -f < "$PATCH"; then
             git add -A
             git rm -q -f "$PATCH"
-            git commit -m "Fix 32 bugs (media session, voice control, web, modules)"
+            git commit -m "Voice control fixes: play stops listening, faster commands"
             git push origin HEAD
             echo "### Fixes were applied and pushed to the repository" >> "$GITHUB_STEP_SUMMARY"
           else
