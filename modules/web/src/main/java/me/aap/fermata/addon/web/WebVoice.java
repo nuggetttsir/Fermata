@@ -574,11 +574,13 @@ public final class WebVoice {
 			a.getMediaSessionCallback().reassertFocus();
 			WebSpeech.stop(); // or the microphone would hear it
 			// The listening goes on, an utterance after another, until "stop listening" is said;
-			// the app shows that it's listening with its pill
+			// the app shows that it's listening with its pill. The commands go to the tab shown at
+			// the moment: the voice control started here works on the other tabs as well (e.g. after
+			// switching from the browser to YouTube and back)
 			a.startSpeechRecognizer(null, false, q -> {
 				if ((q == null) || q.isEmpty() || q.get(0).isBlank()) return;
 				consumer.accept(q.get(0));
-			});
+			}, true);
 		});
 	}
 
