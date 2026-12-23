@@ -860,12 +860,14 @@ public class YoutubeWebView extends FermataWebView {
 			WebSpeech.stop(); // or the microphone would hear it
 			MainActivityDelegate.get(getContext()).getMediaSessionCallback().reassertFocus();
 			// The app shows the listening with its pill; the voice control goes on until
-			// "stop listening" is said, the screen is left or the recognition keeps failing
+			// "stop listening" is said, the screen is left or the recognition keeps failing.
+			// The commands go to the tab shown at the moment: the voice control started here
+			// works on the other tabs as well (e.g. after switching from YouTube to the browser)
 			MainActivityDelegate.get(getContext()).startSpeechRecognizer(null, false, q -> {
 				if ((q == null) || q.isEmpty() || q.get(0).isBlank()) return;
 				Log.d("Voice command: ", q.get(0));
 				handleVoiceCommand(q.get(0));
-			});
+			}, true);
 		});
 	}
 
