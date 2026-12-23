@@ -76,6 +76,7 @@ import androidx.annotation.StyleRes;
 import androidx.appcompat.widget.AppCompatImageView;
 import androidx.appcompat.widget.LinearLayoutCompat;
 import androidx.constraintlayout.widget.ConstraintLayout;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.widget.ContentLoadingProgressBar;
@@ -177,12 +178,17 @@ public class MainActivityDelegate extends ActivityDelegate
         private SpeechListener speechListener;
         private GridOverlay gridOverlay;
         private VoiceCommandHandler voiceCommandHandler;
+        /** Listens for the wake word ("hey") while the voice control is off: hears it and starts the voice control. */
+        private WakeWordListener wakeWordListener;
         private static final long MEDIA_BUTTONS_REFRESH_INTERVAL = 500;
         private final Runnable refreshMediaButtons = new Runnable() {
                 @Override
                 public void run() {
                         // Not while listening, which has the audio focus
-                        if (speechListener == null) getMediaSessionCallback().refreshMediaButtons();
+                        if ((speechListener == null) &&
+                                        ((wakeWordListener == null) || !wakeWordListener.isRunning())) {
+                                getMediaSessionCallback().refreshMediaButtons();
+                        }
                         getHandler().postDelayed(this, MEDIA_BUTTONS_REFRESH_INTERVAL);
                 }
         };
@@ -190,6 +196,7 @@ public class MainActivityDelegate extends ActivityDelegate
         public MainActivityDelegate(AppActivity activity, FermataServiceUiBinder binder) {
                 super(activity);
                 mediaServiceBinder = binder;
+                wakeWordListener = new WakeWordListener();
         }
 
         @NonNull
@@ -417,6 +424,9 @@ public class MainActivityDelegate extends ActivityDelegate
                         if (addon instanceof FermataActivityAddon)
                                 ((FermataActivityAddon) addon).onActivityResume(this);
                 }
+                // The wake word ("hey") starts the voice control while it's off: it listens while the
+                // screen is shown
+                wakeWordListener.resume();
         }
 
         @Override
@@ -427,6 +437,9 @@ public class MainActivityDelegate extends ActivityDelegate
                 // set to "Activate voice control") reaching the app. A web page that keeps playing or was
                 // just paused hands them away: let the media service take the buttons back.
                 getMediaServiceBinder().getMediaSessionCallback().reclaimMediaButtons();
+                // Before closeGrid() and stopVoiceControl(): the wake word must not start again after
+                // them, since the screen is left
+                wakeWordListener.pause();
                 closeGrid();
                 stopVoiceControl();
                 for (FermataAddon addon : AddonManager.get().getAddons()) {
@@ -439,6 +452,9 @@ public class MainActivityDelegate extends ActivityDelegate
         public void onActivityDestroy() {
                 super.onActivityDestroy();
                 getHandler().removeCallbacks(refreshMediaButtons);
+                // Before closeGrid() and speechListener.destroy(): the wake word must not start again
+                // after them, since the screen is gone
+                wakeWordListener.pause();
                 closeGrid();
                 handler.close();
                 getMediaServiceBinder().getMediaSessionCallback().removeAssistant(this);
@@ -854,6 +870,12 @@ public class MainActivityDelegate extends ActivityDelegate
                 gridOverlay = null;
         }
 
+        /** The numbered grid has closed itself ("hide", the back key): the wake word listens again. */
+        void gridClosed() {
+                gridOverlay = null;
+                wakeWordListener.tryStart();
+        }
+
         private void openGrid(List<String> cmd, String lang) {
                 closeGrid();
                 if (getAppActivity().getWindow().getDecorView() instanceof ViewGroup root) {
@@ -989,6 +1011,19 @@ public class MainActivityDelegate extends ActivityDelegate
                 return true;
         }
 
+        /**
+         * Ends the voice control that keeps on listening after "play": what was asked to play is
+         * playing already (the video of the web page, the music of the app), so there is nothing left
+         * to listen for. Unlike {@link #stopVoiceControl()}, the playback that was paused for the
+         * listening isn't started again - what was said to play is playing.
+         */
+        public void finishVoiceControl() {
+                SpeechListener l = speechListener;
+                if ((l == null) || !l.keepsListening()) return;
+                l.keepPaused();
+                l.finishSoon();
+        }
+
         /** Tells whether the voice control that keeps on listening is on right now. */
         public boolean isVoiceControlActive() {
                 SpeechListener l = speechListener;
@@ -1003,13 +1038,22 @@ public class MainActivityDelegate extends ActivityDelegate
                 return startSpeechRecognizer(locale, textInput, null);
         }
 
+        public FutureSupplier<List<String>> startSpeechRecognizer(String locale, boolean textInput,
+                                                                                                   @Nullable Consumer<List<String>> onCommand) {
+                return startSpeechRecognizer(locale, textInput, onCommand, null);
+        }
+
         /**
          * Starts the voice control that keeps on listening: what is said is passed to
          * {@code onCommand}, command after command, until "stop listening" or "play" is said, the screen
          * is left or the recognition keeps failing. The pill of the listening shows how to end it.
+         *
+         * @param firstCmd a command said together with the wake word ("hey play"): it runs as soon as
+         *                 the microphone is up, before anything else is listened for
          */
         public FutureSupplier<List<String>> startSpeechRecognizer(String locale, boolean textInput,
-                                                                                                   @Nullable Consumer<List<String>> onCommand) {
+                                                                                                   @Nullable Consumer<List<String>> onCommand,
+                                                                                                   @Nullable String firstCmd) {
                 FutureSupplier<int[]> check =
                                 isCarActivityNotMirror() ? completed(new int[]{PERMISSION_GRANTED}) :
                                                 getAppActivity().checkPermissions(Manifest.permission.RECORD_AUDIO);
@@ -1022,6 +1066,9 @@ public class MainActivityDelegate extends ActivityDelegate
                 }).then(v -> {
                         closeGrid();
                         if (speechListener != null) speechListener.destroy();
+                        // The wake word hands the microphone over: it doesn't listen while the voice control
+                        // does. After the destroy() above it may have started again - stop it for good
+                        wakeWordListener.stop();
                         Promise<List<String>> p = new Promise<>();
                         String lang = (locale == null) ? getPrefs().getVoiceControlLang(this) : locale;
                         Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -1033,7 +1080,7 @@ public class MainActivityDelegate extends ActivityDelegate
                         // the next command, when the listening starts again right away
                         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L);
                         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L);
-                        speechListener = new SpeechListener(p, textInput, onCommand);
+                        speechListener = new SpeechListener(p, textInput, onCommand, firstCmd);
                         speechListener.start(i);
                         return p;
                 });
@@ -1243,10 +1290,15 @@ public class MainActivityDelegate extends ActivityDelegate
                 } else if (prefs.contains(VOICE_CONTROl_ENABLED)) {
                         if (!getPrefs().getVoiceControlEnabledPref()) {
                                 getPrefs().applyBooleanPref(VOICE_CONTROl_FB, false);
+                                // The wake word ("hey") is a part of the voice control: without it, it doesn't listen
+                                wakeWordListener.stop();
                                 return;
                         }
                         getAppActivity().checkPermissions(permission.RECORD_AUDIO).onCompletion((r, err) -> {
-                                if ((err == null) && (r[0] == PERMISSION_GRANTED)) return;
+                                if ((err == null) && (r[0] == PERMISSION_GRANTED)) {
+                                        wakeWordListener.tryStart();
+                                        return;
+                                }
                                 if (err != null) Log.e(err, "Failed to request RECORD_AUDIO permission");
                                 showAlert(getContext(), R.string.err_no_audio_record_perm);
                                 getPrefs().applyBooleanPref(VOICE_CONTROl_FB, false);
@@ -1429,6 +1481,8 @@ public class MainActivityDelegate extends ActivityDelegate
                  */
                 private final Consumer<List<String>> onCommand;
                 private final boolean textInput;
+                /** A command said together with the wake word ("hey play"): it runs as soon as the microphone is up. */
+                private String firstCmd;
                 private final SpeechRecognizer recognizer;
                 private final MaterialTextView text;
                 /**
@@ -1451,14 +1505,20 @@ public class MainActivityDelegate extends ActivityDelegate
                 private int shown;
 
                 private SpeechListener(Promise<List<String>> promise, boolean textInput) {
-                        this(promise, textInput, null);
+                        this(promise, textInput, null, null);
                 }
 
                 private SpeechListener(Promise<List<String>> promise, boolean textInput,
                                                                 Consumer<List<String>> onCommand) {
+                        this(promise, textInput, onCommand, null);
+                }
+
+                private SpeechListener(Promise<List<String>> promise, boolean textInput,
+                                                                Consumer<List<String>> onCommand, @Nullable String firstCmd) {
                         this.promise = promise;
                         this.textInput = textInput;
                         this.onCommand = onCommand;
+                        this.firstCmd = firstCmd;
                         recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
                         recognizer.setRecognitionListener(this);
                         text = new MaterialTextView(getContext());
@@ -1498,6 +1558,8 @@ public class MainActivityDelegate extends ActivityDelegate
                         recognizer.destroy();
                         if (promise != null) promise.cancel();
                         if (speechListener == this) speechListener = null;
+                        // The microphone is free: the wake word ("hey") listens again
+                        wakeWordListener.tryStart();
                 }
 
                 /**
@@ -1528,6 +1590,7 @@ public class MainActivityDelegate extends ActivityDelegate
                  * ("stop listening") and "play", which starts the playback again.
                  */
                 void finishSoon() {
+                        if (stopping) return; // already ending
                         stopping = true;
                         postDelayed(this::closeBanner, 1000);
                 }
@@ -1543,6 +1606,13 @@ public class MainActivityDelegate extends ActivityDelegate
                         if (menuShown) return; // listening was restarted, the menu is still there
                         menuShown = true;
                         showBanner();
+                        // A command said together with the wake word ("hey play") runs as soon as the
+                        // microphone is up: the same as if it was said right now
+                        if ((firstCmd != null) && !firstCmd.isBlank()) {
+                                String cmd = firstCmd;
+                                firstCmd = null;
+                                runVoiceCommand(cmd, this);
+                        }
                 }
 
                 /** A small "listening" pill in the bottom left corner. */
@@ -1751,6 +1821,264 @@ public class MainActivityDelegate extends ActivityDelegate
                                         destroy();
                                 }
                         }, delay);
+                }
+
+                @Override
+                public void onBeginningOfSpeech() {
+                }
+
+                @Override
+                public void onRmsChanged(float rmsdB) {
+                }
+
+                @Override
+                public void onBufferReceived(byte[] buffer) {
+                }
+
+                @Override
+                public void onEndOfSpeech() {
+                }
+
+                @Override
+                public void onEvent(int eventType, Bundle params) {
+                }
+        }
+
+        /**
+         * The command said after the wake word ("hey play") runs as the first command of the voice
+         * control that the wake word starts.
+         */
+        private void wakeCommand(String cmd) {
+                ActivityFragment f = getActiveFragment();
+                if ((f instanceof MainActivityFragment mf) && mf.hasVoiceAssistant() &&
+                                mf.startVoiceAssistant()) {
+                        // A tab with the voice control of its own (the web pages): what was said after the
+                        // wake word is handed over to it, the way it is after "go to the YouTube tab and ..."
+                        deliverWakeCommand(mf, cmd, 0);
+                        return;
+                }
+                startSpeechRecognizer(null, false, q -> {
+                        SpeechListener l = speechListener;
+                        if (l == null) return;
+                        runVoiceCommand(q.get(0), l);
+                }, cmd);
+        }
+
+        /** Waits until the voice control of the tab is up, then gives it the command said after the wake word. */
+        private void deliverWakeCommand(MainActivityFragment f, String cmd, int attempt) {
+                if (attempt >= 80) {
+                        Log.e("Failed to deliver the command said after the wake word: ", cmd);
+                        return;
+                }
+                if ((getActiveFragment() == f) && f.runVoiceText(cmd)) {
+                        // What was asked to play is playing: the listening is over after it, the same as
+                        // after a "play" said to the listening voice control
+                        if (voiceHandler().isPlay(cmd)) finishVoiceControlSoon(0);
+                        return;
+                }
+                postDelayed(() -> deliverWakeCommand(f, cmd, attempt + 1), 100);
+        }
+
+        /** Ends the listening after what was asked to play has started, as soon as the listening is up. */
+        private void finishVoiceControlSoon(int attempt) {
+                SpeechListener l = speechListener;
+                if ((l != null) && l.keepsListening()) {
+                        l.keepPaused();
+                        l.finishSoon();
+                        return;
+                }
+                if (attempt < 20) postDelayed(() -> finishVoiceControlSoon(attempt + 1), 100);
+        }
+
+        /**
+         * The wake word listener: while the voice control is off, it keeps an ear out for "hey" and
+         * starts the voice control when it hears it. It takes no commands by itself, so it listens
+         * while something is playing as well - what is heard is only ever the wake word, or the wake
+         * word with a command after it ("hey play"), which runs as the first command of the voice
+         * control. It listens only while the screen is shown: it starts with the activity and stops
+         * when it's left, when the voice control or the numbered grid takes the microphone, and when
+         * the voice control is switched off in the settings.
+         */
+        private final class WakeWordListener implements RecognitionListener {
+                /** How many real errors in a row before the listener rests for a while. */
+                private static final int MAX_ERRORS = 8;
+                /** How long the listener rests when the recognition keeps failing. */
+                private static final long REST_MS = 10000;
+                /** The word that starts the voice control; "hey fermata" is taken as well. */
+                private static final String WAKE = "hey";
+                private SpeechRecognizer recognizer;
+                private Intent intent;
+                /** True while the screen is shown: the wake word may be listened for. */
+                private boolean resumed;
+                /** True while the listening for the wake word is wanted (it may wait for the microphone). */
+                private boolean running;
+                private int errors;
+                /** Counts the starts of the listening, so that only the last asked for takes place. */
+                private int starts;
+
+                boolean isRunning() {
+                        return running;
+                }
+
+                /** The screen is shown again: the wake word may be listened for. */
+                void resume() {
+                        resumed = true;
+                        tryStart();
+                }
+
+                /** The screen is left: the microphone is released. */
+                void pause() {
+                        resumed = false;
+                        stop();
+                }
+
+                /** Stops the listening for the wake word. */
+                void stop() {
+                        starts++; // cancels a start of the listening that hasn't happened yet
+                        running = false;
+                        if (recognizer != null) {
+                                recognizer.destroy();
+                                recognizer = null;
+                                intent = null;
+                        }
+                }
+
+                /** Starts the listening for the wake word, if the voice control is off and it may run. */
+                void tryStart() {
+                        if (!resumed || running || (speechListener != null) || (gridOverlay != null) ||
+                                        !getPrefs().getVoiceControlEnabledPref() ||
+                                        (isCarActivity() && !isCarActivityNotMirror()) ||
+                                        (!isCarActivityNotMirror() && (ContextCompat.checkSelfPermission(
+                                                        getContext(), Manifest.permission.RECORD_AUDIO)
+                                                        != PERMISSION_GRANTED))) {
+                                return;
+                        }
+                        startListening(150);
+                }
+
+                /** Restarts the listening a moment later; only the start asked for last takes place. */
+                private void startListening(long delay) {
+                        int start = ++starts;
+                        running = true;
+                        postDelayed(() -> {
+                                if (!running || (start != starts)) return;
+                                if ((speechListener != null) || (gridOverlay != null)) {
+                                        // The voice control or the numbered grid has the microphone: it will be
+                                        // free again when they are over
+                                        startListening(500);
+                                        return;
+                                }
+                                try {
+                                        if (recognizer == null) {
+                                                recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
+                                                recognizer.setRecognitionListener(this);
+                                                intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                                                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE,
+                                                                getPrefs().getVoiceControlLang(MainActivityDelegate.this));
+                                                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                                                                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                                                // The wake word is one or two words: a second of silence ends it
+                                                intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS,
+                                                                1000L);
+                                                intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS,
+                                                                1000L);
+                                        }
+                                        recognizer.cancel();
+                                        recognizer.startListening(intent);
+                                } catch (Exception ex) {
+                                        Log.e(ex, "Failed to listen for the wake word");
+                                        stop();
+                                }
+                        }, delay);
+                }
+
+                @Override
+                public void onResults(Bundle b) {
+                        if (!running || (speechListener != null)) return;
+                        List<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                        if (r != null) {
+                                for (String s : r) {
+                                        if (heard(s)) return;
+                                }
+                        }
+                        errors = 0;
+                        startListening(150);
+                }
+
+                @Override
+                public void onPartialResults(Bundle b) {
+                        // The wake word is taken when what was said is complete, so that a command after
+                        // it ("hey play") is heard as a whole
+                }
+
+                /** True if what was said is the wake word: the voice control has been started. */
+                private boolean heard(String spoken) {
+                        if (!running || (speechListener != null)) return false;
+                        String c = cleanWake(spoken);
+                        String rest = null;
+
+                        if (c.equals(WAKE) || c.equals(WAKE + " fermata")) {
+                                // just the wake word
+                        } else if (c.startsWith(WAKE + " ")) {
+                                rest = c.substring(WAKE.length() + 1).trim();
+                                if (rest.equals("fermata")) {
+                                        rest = null; // "hey fermata play" is not taken, but "hey fermata" is
+                                } else if (rest.isEmpty()) {
+                                        rest = null;
+                                } else {
+                                        // What follows the wake word must be a command of the app ("hey play",
+                                        // "hey pause", "hey play favorites"): anything else - what a video or a
+                                        // song says, for instance - is not for us, and the listening goes on
+                                        VoiceCommandHandler h = voiceHandler();
+                                        if (h.isStopListening(rest) || !isWakeCommand(rest, h)) return false;
+                                }
+                        } else {
+                                return false;
+                        }
+
+                        Log.d("Wake word: ", spoken);
+                        stop();
+                        if (rest == null) startVoiceAssistant();
+                        else wakeCommand(rest);
+                        return true;
+                }
+
+                /** True if the voice control runs what was said right away ("play", "pause", "play favorites"). */
+                private boolean isWakeCommand(String rest, VoiceCommandHandler h) {
+                        return h.isPlay(rest) || h.isPauseOrStop(rest) || h.isGlobalVoiceCommand(rest);
+                }
+
+                /** Lower case, without the punctuation, with the words apart: "Hey, play!" -> "hey play". */
+                private static String cleanWake(String spoken) {
+                        if (spoken == null) return "";
+                        return spoken.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{Nd}]+", " ").trim();
+                }
+
+                @Override
+                public void onError(int error) {
+                        if (!running || (speechListener != null)) return;
+                        if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                                Log.e("The wake word cannot listen: no audio record permission");
+                                stop();
+                                return;
+                        }
+                        // The listening goes on through the silence and the failures, resting for a while
+                        // when the recognition keeps failing
+                        boolean silence = (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) ||
+                                        (error == SpeechRecognizer.ERROR_NO_MATCH);
+                        if (silence) {
+                                errors = 0;
+                                startListening(150);
+                        } else if (++errors > MAX_ERRORS) {
+                                errors = 0;
+                                startListening(REST_MS);
+                        } else {
+                                startListening(800);
+                        }
+                }
+
+                @Override
+                public void onReadyForSpeech(Bundle params) {
                 }
 
                 @Override

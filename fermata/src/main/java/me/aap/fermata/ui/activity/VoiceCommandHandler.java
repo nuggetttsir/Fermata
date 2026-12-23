@@ -41,6 +41,18 @@ import me.aap.utils.text.SharedTextBuilder;
 class VoiceCommandHandler {
 	/** "stop listening", as the numbered grid understands it: taken in every voice control language. */
 	private static final Pattern STOP_LISTENING = Pattern.compile("stop listening");
+	/** The punctuation that the recognizer adds to what was said, and the commands don't take. */
+	private static final Pattern TRAILING_PUNCT = Pattern.compile("[.!?,;:]+$");
+	/** The filler words to strip, so that "hey", "hey, play" or "ok pause" are heard as "play", "pause". */
+	private static final Pattern FILLERS = Pattern.compile("^(?:(?:ok|okay|hey|please)[ ,]+)+");
+	/**
+	 * "play the video", "play it", "resume", "continue", "unpause" and the like: the playback that
+	 * has been paused is to go on - not the title of something to search for. Like the commands of
+	 * the web pages (see WebVoice), taken in English in every language.
+	 */
+	private static final Pattern RESUME = Pattern.compile(
+			"^(?:play|resume|continue|unpause|start)(?: (?:the|this|it))?(?: video| playback| music| song| track)?" +
+					"(?: again| now)?$");
 	private static final String ACTION = "A";
 	private static final String LOCATION = "L";
 	private static final String QUERY = "Q";
@@ -131,7 +143,9 @@ class VoiceCommandHandler {
 	 */
 	public boolean handle(String cmd, boolean titleSearch) {
 		init();
-		cmd = subst(cmd);
+		cmd = clean(subst(cmd));
+		// Only "hey", "ok", "please" and the like was said: noise, not a command
+		if (cmd.isEmpty()) return true;
 
 		// "YouTube tab", "Browser tab", "Internet tab" (+ whatever is said after them)
 		if (TabVoiceCommand.run(activity, cmd)) return true;
@@ -147,7 +161,7 @@ class VoiceCommandHandler {
 			}
 		}
 
-		if (aPlay.matcher(cmd).matches()) {
+		if (aPlay.matcher(cmd).matches() || RESUME.matcher(cmd).matches()) {
 			activity.getMediaSessionCallback().play().thenRun(activity::goToCurrent);
 			return true;
 		}
@@ -260,23 +274,36 @@ class VoiceCommandHandler {
 	public boolean isStopListening(String spoken) {
 		if (spoken == null) return false;
 		init();
-		// Lower case, without the trailing punctuation, as the numbered grid takes it
-		String c = spoken.toLowerCase(Locale.ROOT).trim().replaceAll("[.!?,]+$", "").replaceAll("\\s+", " ");
+		// Lower case, without the punctuation and the leading "hey"/"ok", as the numbered grid takes it
+		String c = clean(spoken);
 		return STOP_LISTENING.matcher(c).matches() || aStopListening.matcher(c).matches();
 	}
 
 	/** True for "pause" and "stop": the playback isn't to be resumed after them. */
 	public boolean isPauseOrStop(String cmd) {
 		init();
-		cmd = subst(cmd);
+		cmd = clean(subst(cmd));
 		return matches(aPause, cmd) || matches(aStop, cmd);
 	}
 
-	/** True for "play": it starts the playback again, so the listening is over after it. */
+	/** True for "play", "play the video", "resume" and the like: the playback goes on, so the listening is over after it. */
 	public boolean isPlay(String cmd) {
 		init();
-		cmd = subst(cmd);
-		return matches(aPlay, cmd);
+		cmd = clean(subst(cmd));
+		return matches(aPlay, cmd) || RESUME.matcher(cmd).matches();
+	}
+
+	/**
+	 * Lower case, without the trailing punctuation, the leading "hey"/"ok"/"please" and the excess
+	 * spaces: what the recognizer returns and what the commands take.
+	 */
+	static String clean(String spoken) {
+		if (spoken == null) return "";
+		String c = spoken.toLowerCase(Locale.ROOT).trim().replaceAll("\\s+", " ");
+		c = TRAILING_PUNCT.matcher(c).replaceAll("").trim();
+		c = FILLERS.matcher(c).replaceAll("").trim();
+		// the filler may have carried the punctuation: "hey, play." -> "hey, play" -> "play"
+		return TRAILING_PUNCT.matcher(c).replaceAll("").trim();
 	}
 
 	/** @return the id of the fragment that the spoken location (folders, favorites, tv...) stands for */
@@ -309,7 +336,8 @@ class VoiceCommandHandler {
 	 */
 	boolean handleGlobal(String cmd, boolean run) {
 		init();
-		cmd = subst(cmd);
+		cmd = clean(subst(cmd));
+		if (cmd.isEmpty()) return false;
 		AddonManager amgr = AddonManager.get();
 		Matcher m;
 

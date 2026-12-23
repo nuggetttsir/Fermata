@@ -476,6 +476,14 @@ public final class WebVoice {
 		String t = clean(spoken);
 		if (t.isEmpty()) return;
 		runParts(web, split(web, t, youtube, extraKnown), 0, single);
+		// "play" starts the video again: there is nothing left to listen for after it - the same as
+		// in the voice control of the app
+		if (isPlayCommand(t)) MainActivityDelegate.get(web.getContext()).finishVoiceControl();
+	}
+
+	/** "play", "play the video", "resume", "continue", "unpause" and the like: the video is to go on. */
+	public static boolean isPlayCommand(String spoken) {
+		return PLAY.matcher(clean(spoken)).matches();
 	}
 
 	private static void runParts(FermataWebView web, List<String> parts, int i, Predicate<String> single) {

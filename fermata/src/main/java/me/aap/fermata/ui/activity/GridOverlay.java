@@ -130,6 +130,8 @@ final class GridOverlay extends View implements RecognitionListener {
                 closed = true;
                 if (recognizer != null) recognizer.destroy();
                 root.removeView(this);
+                // The microphone is free: the wake word ("hey") listens again
+                activity.gridClosed();
         }
 
         private void handle(List<String> results) {
