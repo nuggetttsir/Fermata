@@ -294,6 +294,15 @@ class VoiceCommandHandler {
 	}
 
 	/**
+	 * True if the voice control runs what was said right away, wherever it is: one of the global
+	 * commands ("play favorites", "find YouTube cats", chat). The wake word ("hey") starts the voice
+	 * control for them, the way it does for "play" and "pause".
+	 */
+	public boolean isGlobalVoiceCommand(String cmd) {
+		return handleGlobal(cmd, false);
+	}
+
+	/**
 	 * Lower case, without the trailing punctuation, the leading "hey"/"ok"/"please" and the excess
 	 * spaces: what the recognizer returns and what the commands take.
 	 */
