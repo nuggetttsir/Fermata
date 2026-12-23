@@ -854,27 +854,18 @@ public class YoutubeWebView extends FermataWebView {
 		}
 	}
 
+	/** Listens for the commands of the YouTube screen, one after another, until "stop listening". */
 	void listenAndPlay() {
 		post(() -> {
 			WebSpeech.stop(); // or the microphone would hear it
 			MainActivityDelegate.get(getContext()).getMediaSessionCallback().reassertFocus();
-			voiceScript("if (window.__fermataVoice) { window.__fermataVoice.busy(true);" +
-					" window.__fermataVoice.msg('Listening...', 15000); }");
-			MainActivityDelegate.get(getContext()).startSpeechRecognizer(null, false).main()
-					.onCompletion((q, err) -> {
-						voiceScript("if (window.__fermataVoice) window.__fermataVoice.busy(false);");
-						if (err instanceof java.util.concurrent.CancellationException) {
-							voiceMessage(""); // replaced by the grid overlay
-						} else if (err != null) {
-							Log.e(err, "Speech recognition failed");
-							voiceMessage("Voice recognition failed");
-						} else if ((q == null) || q.isEmpty() || q.get(0).isBlank()) {
-							voiceMessage("Didn't catch that");
-						} else {
-							Log.d("Voice command: ", q.get(0));
-							handleVoiceCommand(q.get(0));
-						}
-					});
+			// The app shows the listening with its pill; the voice control goes on until
+			// "stop listening" is said, the screen is left or the recognition keeps failing
+			MainActivityDelegate.get(getContext()).startSpeechRecognizer(null, false, q -> {
+				if ((q == null) || q.isEmpty() || q.get(0).isBlank()) return;
+				Log.d("Voice command: ", q.get(0));
+				handleVoiceCommand(q.get(0));
+			});
 		});
 	}
 
@@ -905,14 +896,21 @@ public class YoutubeWebView extends FermataWebView {
 
 	private boolean runOneVoiceCommand(String spoken) {
 		Matcher m = SEARCH_CMD.matcher(spoken);
-		if (!m.matches()) {
-			// What is not a command is the title of a video to play
-			if (!youtubeCommand(spoken) && !WebVoice.run(this, spoken, true)) playByTitle(spoken);
+		if (m.matches()) {
+			String query = m.group(1).replaceAll("[.!?,]+$", "").trim();
+			if (query.isEmpty()) voiceMessage("Say what to search for");
+			else searchFor(query);
 			return true;
 		}
-		String query = m.group(1).replaceAll("[.!?,]+$", "").trim();
-		if (query.isEmpty()) voiceMessage("Say what to search for");
-		else searchFor(query);
+		if (youtubeCommand(spoken) || WebVoice.run(this, spoken, true)) return true;
+		// What is not a command is the title of a video on the page to play. But when the video
+		// plays out loud, the microphone hears it: what is said isn't taken for a title then.
+		MediaSessionCallback cb = MainActivityDelegate.get(getContext()).getMediaSessionCallback();
+		if (cb.isPlaying() || cb.isWebAudioActive()) {
+			voiceMessage("Pause the video, then say the title, or say \"search\" and what to find");
+			return true;
+		}
+		playByTitle(spoken);
 		return true;
 	}
 

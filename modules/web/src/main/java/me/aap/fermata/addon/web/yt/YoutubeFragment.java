@@ -234,6 +234,11 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 		return true;
 	}
 
+	@Override
+	public boolean hasVoiceAssistant() {
+		return true;
+	}
+
 	// Voice commands said after "YouTube tab" (e.g. "go to the YouTube tab and search for cats")
 	@Override
 	public boolean runVoiceText(String text) {

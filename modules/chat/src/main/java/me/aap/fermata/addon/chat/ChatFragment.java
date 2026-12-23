@@ -95,6 +95,9 @@ public class ChatFragment extends MainActivityFragment
 	@Override
 	public void onPause() {
 		super.onPause();
+		// Leaving the screen ends the voice control that goes on listening
+		MainActivityDelegate a = MainActivityDelegate.get(requireContext());
+		if (a != null) a.stopVoiceControl();
 		ChatGpt.getInstance().removeBroadcastListener(this);
 		if (tts != null) tts.close();
 		tts = null;
@@ -124,6 +127,11 @@ public class ChatFragment extends MainActivityFragment
 				getList().scale(a.getTextIconSize());
 			}
 		});
+	}
+
+	@Override
+	public boolean hasVoiceAssistant() {
+		return true;
 	}
 
 	@Override

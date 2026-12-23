@@ -565,20 +565,11 @@ public final class WebVoice {
 			MainActivityDelegate a = MainActivityDelegate.get(web.getContext());
 			a.getMediaSessionCallback().reassertFocus();
 			WebSpeech.stop(); // or the microphone would hear it
-			show(web, "Listening...", 15000);
-			busy(web, true);
-			a.startSpeechRecognizer(null, false).main().onCompletion((q, err) -> {
-				busy(web, false);
-				if (err instanceof java.util.concurrent.CancellationException) {
-					show(web, "", 1); // replaced by the grid overlay
-				} else if (err != null) {
-					Log.e(err, "Speech recognition failed");
-					say(web, "Voice recognition failed");
-				} else if ((q == null) || q.isEmpty() || q.get(0).isBlank()) {
-					say(web, "Didn't catch that");
-				} else {
-					consumer.accept(q.get(0));
-				}
+			// The listening goes on, an utterance after another, until "stop listening" is said;
+			// the app shows that it's listening with its pill
+			a.startSpeechRecognizer(null, false, q -> {
+				if ((q == null) || q.isEmpty() || q.get(0).isBlank()) return;
+				consumer.accept(q.get(0));
 			});
 		});
 	}
@@ -596,10 +587,6 @@ public final class WebVoice {
 	private static void show(FermataWebView web, String text, int ms) {
 		web.evaluateJavascript("window.__fermataDict && window.__fermataDict.msg(" + JSONObject.quote(text) +
 				", " + ms + ");", null);
-	}
-
-	private static void busy(FermataWebView web, boolean busy) {
-		web.evaluateJavascript("window.__fermataDict && window.__fermataDict.busy(" + busy + ");", null);
 	}
 
 	// ---------------------------------------------------------------------------------------------
@@ -1063,14 +1050,26 @@ public final class WebVoice {
 	// Spoken feedback and reading aloud
 	// ---------------------------------------------------------------------------------------------
 
-	/** Says the text, if the spoken feedback is turned on. */
+	/**
+	 * Says the text, if the spoken feedback is turned on. While the voice control that goes on
+	 * listening is up, nothing is said out: the microphone would hear the speech and take it for a
+	 * command.
+	 */
 	public static void speak(FermataWebView web, String text) {
+		MainActivityDelegate app = MainActivityDelegate.get(web.getContext());
+		if ((app != null) && app.isVoiceControlActive()) return;
 		WebBrowserAddon a = web.getAddon();
 		if ((a != null) && a.isVoiceFeedback()) WebSpeech.speak(web.getContext(), text);
 	}
 
-	/** Reads the text out, whatever the spoken feedback setting is: the person asked for it. */
+	/**
+	 * Reads the text out, whatever the spoken feedback setting is: the person asked for it. The
+	 * microphone of the voice control that goes on listening would hear the reading and take it for
+	 * commands, so the listening ends before the reading starts.
+	 */
 	private static void readAloud(FermataWebView web, String text) {
+		MainActivityDelegate a = MainActivityDelegate.get(web.getContext());
+		if ((a != null) && a.isVoiceControlActive()) a.stopVoiceControl();
 		WebSpeech.speak(web.getContext(), text);
 	}
 
@@ -1146,7 +1145,10 @@ public final class WebVoice {
 		web.evaluateJavascript(READ_TITLE_JS, r -> {
 			String t = jsString(r);
 			if ((t == null) || t.isBlank()) say(web, "There's no title");
-			else say(web, t, 6000);
+			else {
+				show(web, t, 6000);
+				readAloud(web, t);
+			}
 		});
 	}
 

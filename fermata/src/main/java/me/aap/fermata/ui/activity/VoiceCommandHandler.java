@@ -39,6 +39,8 @@ import me.aap.utils.text.SharedTextBuilder;
  * @author Andrey Pavlenko
  */
 class VoiceCommandHandler {
+	/** "stop listening", as the numbered grid understands it: taken in every voice control language. */
+	private static final Pattern STOP_LISTENING = Pattern.compile("stop listening");
 	private static final String ACTION = "A";
 	private static final String LOCATION = "L";
 	private static final String QUERY = "Q";
@@ -50,6 +52,7 @@ class VoiceCommandHandler {
 	private Pattern aOpen;
 	private Pattern aPause;
 	private Pattern aStop;
+	private Pattern aStopListening;
 	private Pattern aPlay;
 	private Pattern aPlayFavorites;
 	private Pattern aSubOn;
@@ -88,6 +91,7 @@ class VoiceCommandHandler {
 		aOpen = compile(res, R.string.vcmd_action_open);
 		aPause = compile(res, R.string.vcmd_action_pause);
 		aStop = compile(res, R.string.vcmd_action_stop);
+		aStopListening = compile(res, R.string.vcmd_stop_listening);
 		aPlay = compile(res, R.string.vcmd_action_play);
 		aPlayFavorites = compile(res, R.string.vcmd_action_play_favorites);
 		aSubOn = compile(res, R.string.vcmd_action_sub_on);
@@ -117,6 +121,15 @@ class VoiceCommandHandler {
 	}
 
 	public boolean handle(String cmd) {
+		return handle(cmd, true);
+	}
+
+	/**
+	 * @param titleSearch false to not take what was said for the title of something to play, since the
+	 *                     microphone may be hearing the playback; what is said with "play", "find" or
+	 *                     "open" is taken anyway
+	 */
+	public boolean handle(String cmd, boolean titleSearch) {
 		init();
 		cmd = subst(cmd);
 
@@ -216,6 +229,8 @@ class VoiceCommandHandler {
 			if (location == null) {
 				MainActivityFragment f = activity.getActiveMainActivityFragment();
 				if ((f == null) || !f.isVoiceCommandsSupported()) return false;
+				// No title to play is asked for: what was heard may be the playback itself
+				if (!titleSearch && (cFindPlayOpen.group(m, ACTION) == null)) return false;
 				f.voiceCommand(vcmd);
 				return true;
 			}
@@ -228,6 +243,33 @@ class VoiceCommandHandler {
 		}
 
 		return false;
+	}
+
+	/**
+	 * True if one of the recognized variants asks to stop listening. The phrase of the voice control
+	 * language is taken, and English, the language of the numbered grid, is understood always.
+	 */
+	public boolean isStopListening(List<String> results) {
+		if ((results == null) || results.isEmpty()) return false;
+		for (String s : results) {
+			if (isStopListening(s)) return true;
+		}
+		return false;
+	}
+
+	public boolean isStopListening(String spoken) {
+		if (spoken == null) return false;
+		init();
+		// Lower case, without the trailing punctuation, as the numbered grid takes it
+		String c = spoken.toLowerCase(Locale.ROOT).trim().replaceAll("[.!?,]+$", "").replaceAll("\\s+", " ");
+		return STOP_LISTENING.matcher(c).matches() || aStopListening.matcher(c).matches();
+	}
+
+	/** True for "pause" and "stop": the playback isn't to be resumed after them. */
+	public boolean isPauseOrStop(String cmd) {
+		init();
+		cmd = subst(cmd);
+		return matches(aPause, cmd) || matches(aStop, cmd);
 	}
 
 	/** @return the id of the fragment that the spoken location (folders, favorites, tv...) stands for */

@@ -90,6 +90,7 @@ import java.util.Collection;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 
 import me.aap.fermata.FermataApplication;
 import me.aap.fermata.R;
@@ -427,6 +428,7 @@ public class MainActivityDelegate extends ActivityDelegate
                 // just paused hands them away: let the media service take the buttons back.
                 getMediaServiceBinder().getMediaSessionCallback().reclaimMediaButtons();
                 closeGrid();
+                stopVoiceControl();
                 for (FermataAddon addon : AddonManager.get().getAddons()) {
                         if (addon instanceof FermataActivityAddon)
                                 ((FermataActivityAddon) addon).onActivityPause(this);
@@ -861,6 +863,8 @@ public class MainActivityDelegate extends ActivityDelegate
         }
 
         public void startVoiceAssistant() {
+                // The voice control that keeps on listening ends when the control that started it is used again
+                stopVoiceControl();
                 ActivityFragment f = getActiveFragment();
                 if (!(f instanceof MainActivityFragment) || !((MainActivityFragment) f).startVoiceAssistant())
                         voiceSearch(getCurrentFocus());
@@ -887,26 +891,114 @@ public class MainActivityDelegate extends ActivityDelegate
                 return voiceHandler().handleGlobal(cmd, false);
         }
 
+        /**
+         * Starts the voice control: what is said is run as a command of the app, and the listening goes
+         * on for the next command, the way the numbered grid does. With a text field in focus (or the
+         * text input of the car screen open) what is said is typed in instead: every utterance is added
+         * to the text of the field, and the listening goes on until "stop listening" is said.
+         */
         private void voiceSearch(View focus) {
-                startSpeechRecognizer().onSuccess(q -> {
-                        if (focus instanceof EditText) {
-                                ((EditText) focus).setText(q.get(0));
-                                focus.requestFocus();
-                        } else if (getAppActivity().isInputActive()) {
-                                getAppActivity().setTextInput(q.get(0));
-                        } else {
-                                VoiceCommandHandler h = voiceCommandHandler;
-                                if (h == null) h = voiceCommandHandler = new VoiceCommandHandler(this);
-                                h.handle(q);
-                        }
-                });
+                if (focus instanceof EditText) {
+                        EditText et = (EditText) focus;
+                        startVoiceControl(q -> {
+                                if ((q == null) || q.isEmpty() || q.get(0).isBlank()) return;
+                                SpeechListener l = speechListener;
+                                if (l == null) return;
+                                if (!et.isAttachedToWindow()) {
+                                        l.destroy(); // the field is gone: the dictation is over
+                                        return;
+                                }
+                                typeIn(et, q.get(0));
+                        });
+                } else if (getAppActivity().isInputActive()) {
+                        StringBuilder typed = new StringBuilder();
+                        startVoiceControl(q -> {
+                                if ((q == null) || q.isEmpty() || q.get(0).isBlank()) return;
+                                SpeechListener l = speechListener;
+                                if (l == null) return;
+                                if (!getAppActivity().isInputActive()) {
+                                        l.destroy(); // the input was confirmed and closed
+                                        return;
+                                }
+                                if (typed.length() > 0) typed.append(' ');
+                                typed.append(q.get(0));
+                                getAppActivity().setTextInput(typed.toString());
+                        });
+                } else {
+                        startVoiceControl(q -> {
+                                if ((q == null) || q.isEmpty()) return;
+                                SpeechListener l = speechListener;
+                                if (l == null) return;
+                                runVoiceCommand(q.get(0), l);
+                        });
+                }
+        }
+
+        /** Adds one dictated utterance to the text of the field, the way a keyboard would. */
+        private static void typeIn(EditText et, String t) {
+                CharSequence old = et.getText();
+                et.setText(TextUtils.isEmpty(old) ? t : old + " " + t);
+                et.requestFocus();
+        }
+
+        /**
+         * Runs a spoken command of the voice control that goes on listening. While something is playing,
+         * the microphone may be hearing the playback itself, so what was said isn't taken for the title
+         * of something to play unless "play", "find" or "open" is said. The listening ends when the
+         * command shows a tab with a voice control of its own (the web pages, the chat): what is said
+         * there is answered by that control, started with the mic button, not by the commands of the app.
+         */
+        private void runVoiceCommand(String cmd, SpeechListener l) {
+                VoiceCommandHandler h = voiceHandler();
+                MediaSessionCallback cb = getMediaSessionCallback();
+                boolean silent = !(cb.isPlaying() || cb.isWebAudioActive());
+                boolean handled = h.handle(cmd, silent);
+                // "pause" and "stop" mean it: the playback isn't resumed when the listening is over
+                if (h.isPauseOrStop(cmd)) l.keepPaused();
+                if (!handled) l.show("? " + cmd);
+                if (isVoiceAssistantTab()) l.destroy();
+        }
+
+        private boolean isVoiceAssistantTab() {
+                ActivityFragment f = getActiveFragment();
+                return (f instanceof MainActivityFragment) && ((MainActivityFragment) f).hasVoiceAssistant();
+        }
+
+        /**
+         * The voice control that, like the numbered grid, keeps on listening after every command, until
+         * "stop listening" is said, the screen is left, or the control that started it is used again.
+         */
+        private void startVoiceControl(Consumer<List<String>> onCommand) {
+                startSpeechRecognizer(null, false, onCommand);
+        }
+
+        /** Ends the voice control that keeps on listening, if there is one. */
+        public void stopVoiceControl() {
+                SpeechListener l = speechListener;
+                if ((l != null) && l.keepsListening()) l.destroy();
+        }
+
+        /** Tells whether the voice control that keeps on listening is on right now. */
+        public boolean isVoiceControlActive() {
+                SpeechListener l = speechListener;
+                return (l != null) && l.keepsListening();
         }
 
         public FutureSupplier<List<String>> startSpeechRecognizer() {
-                return startSpeechRecognizer(null, false);
+                return startSpeechRecognizer(null, false, null);
         }
 
         public FutureSupplier<List<String>> startSpeechRecognizer(String locale, boolean textInput) {
+                return startSpeechRecognizer(locale, textInput, null);
+        }
+
+        /**
+         * Starts the voice control that keeps on listening: what is said is passed to
+         * {@code onCommand}, command after command, until "stop listening" is said, the screen is left
+         * or the recognition keeps failing. The pill of the listening shows how to end it.
+         */
+        public FutureSupplier<List<String>> startSpeechRecognizer(String locale, boolean textInput,
+                                                                                                   @Nullable Consumer<List<String>> onCommand) {
                 FutureSupplier<int[]> check =
                                 isCarActivityNotMirror() ? completed(new int[]{PERMISSION_GRANTED}) :
                                                 getAppActivity().checkPermissions(Manifest.permission.RECORD_AUDIO);
@@ -928,7 +1020,7 @@ public class MainActivityDelegate extends ActivityDelegate
                         // Don't cut the person off when they pause to think
                         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L);
                         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L);
-                        speechListener = new SpeechListener(p, textInput);
+                        speechListener = new SpeechListener(p, textInput, onCommand);
                         speechListener.start(i);
                         return p;
                 });
@@ -959,7 +1051,9 @@ public class MainActivityDelegate extends ActivityDelegate
                 EditText t = getAppActivity().createEditText(ctx);
                 if (isCarActivity() && getPrefs().getVoiceControlEnabledPref()) {
                         t.setOnLongClickListener(v -> {
-                                startSpeechRecognizer().onSuccess(q -> t.setText(q.get(0)));
+                                // The dictation goes on, an utterance after another, until "stop
+                                // listening" is said
+                                voiceSearch(t);
                                 return true;
                         });
                 }
@@ -1297,25 +1391,66 @@ public class MainActivityDelegate extends ActivityDelegate
                 }
         }
 
+        /**
+         * Listens to what is said and shows the "listening" pill. The playback is paused meanwhile and
+         * resumes when the listening is over, unless it was paused or stopped on purpose. Either completes
+         * the promise with a single utterance, or goes on listening, command after command, the way the
+         * numbered grid does; then the playback goes on again as soon as something was said, or nothing
+         * was for a while, and the listening goes on over it.
+         */
         private final class SpeechListener implements RecognitionListener {
+                /**
+                 * How long to keep listening for the first words: before giving up, and before the playback
+                 * paused for them goes on again while the listening goes on.
+                 */
+                private static final long LISTEN_MS = 10000;
+                /**
+                 * Gives up when the recognition fails this many times in a row; a pause between the
+                 * words isn't counted. The same as in the numbered grid.
+                 */
+                private static final int MAX_ERRORS = 8;
+                /** How the pill says that the listening goes on, and how it is ended. */
+                private static final String LISTENING_HINT = "Listening, say \"stop listening\" to end";
+                /** How long what was said can be read in the pill before the hint how to end comes back. */
+                private static final long HINT_MS = 2000;
                 private final Promise<List<String>> promise;
+                /**
+                 * Runs what was said, command after command, as long as the listening goes on; null to
+                 * listen for a single utterance, which is what the promise is completed with.
+                 */
+                private final Consumer<List<String>> onCommand;
                 private final boolean textInput;
                 private final SpeechRecognizer recognizer;
                 private final MaterialTextView text;
                 private PlaybackStateCompat playbackState;
-                /** How long to keep listening for the first words before giving up. */
-                private static final long LISTEN_MS = 10000;
                 private Intent intent;
                 private long startTime;
                 private boolean menuShown;
+                /** The way out was said: nothing starts the listening again. */
+                private boolean stopping;
                 private View banner;
+                private int errors;
+                private int restarts;
+                /** Counts what was shown in the pill, so that the hint to come back doesn't replace it. */
+                private int shown;
 
                 private SpeechListener(Promise<List<String>> promise, boolean textInput) {
+                        this(promise, textInput, null);
+                }
+
+                private SpeechListener(Promise<List<String>> promise, boolean textInput,
+                                                                Consumer<List<String>> onCommand) {
                         this.promise = promise;
                         this.textInput = textInput;
+                        this.onCommand = onCommand;
                         recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
                         recognizer.setRecognitionListener(this);
                         text = new MaterialTextView(getContext());
+                }
+
+                /** True if it goes on listening for the next command after what was said. */
+                boolean keepsListening() {
+                        return (onCommand != null);
                 }
 
                 void start(Intent i) {
@@ -1334,10 +1469,26 @@ public class MainActivityDelegate extends ActivityDelegate
                         intent = i;
                         startTime = SystemClock.uptimeMillis();
                         recognizer.startListening(i);
+                        if (keepsListening()) {
+                                // The playback isn't held back any longer when nothing is said: the listening
+                                // goes on over it, as the numbered grid does
+                                postDelayed(() -> { if (speechListener == this) resumePlayback(); }, LISTEN_MS);
+                        }
                 }
 
                 void destroy() {
                         removeBanner();
+                        resumePlayback();
+                        recognizer.destroy();
+                        if (promise != null) promise.cancel();
+                        if (speechListener == this) speechListener = null;
+                }
+
+                /**
+                 * Starts again the playback that was paused for the listening, unless it was paused or
+                 * stopped on purpose, or something else was done with it in the meantime.
+                 */
+                private void resumePlayback() {
                         MediaSessionCallback cb = getMediaSessionCallback();
                         PlaybackStateCompat state = cb.getPlaybackState();
                         if ((playbackState != null) && (state.getState() == PlaybackStateCompat.STATE_PAUSED)) {
@@ -1346,9 +1497,17 @@ public class MainActivityDelegate extends ActivityDelegate
                                 }
                         }
                         playbackState = null;
-                        recognizer.destroy();
-                        promise.cancel();
-                        if (speechListener == this) speechListener = null;
+                }
+
+                /** After "pause" or "stop": the playback stays as it is when the listening is over. */
+                void keepPaused() {
+                        playbackState = null;
+                }
+
+                /** Shows the text in the listening pill. */
+                void show(String s) {
+                        shown++;
+                        text.setText(s);
                 }
 
                 @Override
@@ -1379,7 +1538,8 @@ public class MainActivityDelegate extends ActivityDelegate
                         img.setImageResource(R.drawable.record_voice);
                         img.setImageTintList(ColorStateList.valueOf(0xFFFF6700));
                         layout.addView(img, new LinearLayoutCompat.LayoutParams(icon, icon));
-                        text.setText("Listening");
+                        // Says how to end the listening that goes on
+                        text.setText(keepsListening() ? LISTENING_HINT : "Listening");
                         text.setTextColor(0xFFFFFFFF);
                         text.setTextSize(12);
                         text.setSingleLine(true);
@@ -1457,6 +1617,7 @@ public class MainActivityDelegate extends ActivityDelegate
 
                 @Override
                 public void onResults(Bundle b) {
+                        if (speechListener != this) return;
                         List<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                         if (!textInput && (r != null) && GridOverlay.isOpenCommand(r)) {
                                 var lang = intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE);
@@ -1464,7 +1625,34 @@ public class MainActivityDelegate extends ActivityDelegate
                                 openGrid(r, lang);
                                 return;
                         }
-                        if ((r != null) && !r.isEmpty()) text.setText(r.get(0));
+                        if ((r != null) && !r.isEmpty()) {
+                                shown++;
+                                text.setText(r.get(0));
+                        }
+
+                        if (onCommand != null) {
+                                errors = 0;
+                                // The way out, the same as from the numbered grid
+                                if (voiceHandler().isStopListening(r)) {
+                                        stopping = true;
+                                        postDelayed(this::closeBanner, 1000);
+                                        return;
+                                }
+                                onCommand.accept(r);
+                                // The listening goes on for the next command, as the numbered grid does: over the
+                                // playback, which goes on again after what was said. A command may have ended it.
+                                if (speechListener == this) {
+                                        resumePlayback();
+                                        listen(300);
+                                        // What was said could be read; the pill says again how to end
+                                        int s = shown;
+                                        postDelayed(() -> {
+                                                if ((speechListener == this) && (s == shown)) text.setText(LISTENING_HINT);
+                                        }, HINT_MS);
+                                }
+                                return;
+                        }
+
                         postDelayed(this::closeBanner, 1000);
                         promise.complete(r);
                 }
@@ -1472,37 +1660,69 @@ public class MainActivityDelegate extends ActivityDelegate
                 @Override
                 public void onPartialResults(Bundle b) {
                         List<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
-                        if ((r != null) && !r.isEmpty()) text.setText(r.get(0));
+                        if ((r != null) && !r.isEmpty()) {
+                                shown++;
+                                text.setText(r.get(0));
+                        }
                 }
 
                 @Override
                 public void onError(int error) {
-                        // The recognizer gives up after a few seconds of silence. Keep listening until LISTEN_MS has passed.
-                        if (((error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) || (error == SpeechRecognizer.ERROR_NO_MATCH)) &&
-                                        (intent != null) && (speechListener == this) &&
-                                        (SystemClock.uptimeMillis() - startTime < LISTEN_MS - 500)) {
-                                postDelayed(() -> {
-                                        if (speechListener != this) return;
-                                        try {
-                                                recognizer.cancel();
-                                                recognizer.startListening(intent);
-                                        } catch (Exception ex) {
-                                                Log.e(ex, "Failed to restart speech recognition");
-                                                promise.completeExceptionally(ex);
-                                                closeBanner();
-                                        }
-                                }, 150);
+                        if (speechListener != this) return;
+                        // The recognizer gives up after a few seconds of silence
+                        boolean silence = (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) ||
+                                        (error == SpeechRecognizer.ERROR_NO_MATCH);
+
+                        if (keepsListening()) {
+                                // The listening goes on through the silence, as the numbered grid does, and
+                                // ends when the recognition keeps failing
+                                if (stopping) return;
+                                if ((error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) ||
+                                                (!silence && (++errors > MAX_ERRORS))) {
+                                        fail(error);
+                                        return;
+                                }
+                                listen(silence ? 150 : 800);
                                 return;
                         }
 
+                        // Keep listening for the first words until LISTEN_MS has passed
+                        if (silence && (intent != null) &&
+                                        (SystemClock.uptimeMillis() - startTime < LISTEN_MS - 500)) {
+                                listen(150);
+                                return;
+                        }
+                        fail(error);
+                }
+
+                private void fail(int error) {
                         String msg = "Speech recognition failed with error code " + error;
                         Log.e(msg);
-                        promise.completeExceptionally(new IOException(msg));
-                        closeBanner();
+                        if (promise != null) promise.completeExceptionally(new IOException(msg));
+                        destroy();
 
                         if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                                 showAlert(getContext(), R.string.err_no_audio_record_perm);
                         }
+                }
+
+                /**
+                 * Starts the listening again after a command, a pause or an error. Only the restart asked
+                 * for last takes place.
+                 */
+                private void listen(long delay) {
+                        int restart = ++restarts;
+                        postDelayed(() -> {
+                                if ((speechListener != this) || stopping || (restart != restarts)) return;
+                                try {
+                                        recognizer.cancel();
+                                        recognizer.startListening(intent);
+                                } catch (Exception ex) {
+                                        Log.e(ex, "Failed to restart speech recognition");
+                                        if (promise != null) promise.completeExceptionally(ex);
+                                        destroy();
+                                }
+                        }, delay);
                 }
 
                 @Override

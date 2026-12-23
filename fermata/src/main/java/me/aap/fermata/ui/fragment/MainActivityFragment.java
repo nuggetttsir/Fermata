@@ -71,6 +71,14 @@ public abstract class MainActivityFragment extends ActivityFragment {
 	}
 
 	/**
+	 * True if the tab has a voice control of its own, which {@link #startVoiceAssistant()} starts;
+	 * the voice control of the app hands over to it.
+	 */
+	public boolean hasVoiceAssistant() {
+		return false;
+	}
+
+	/**
 	 * Runs a spoken command (that was said after switching to this fragment).
 	 *
 	 * @return false if the fragment isn't ready yet or doesn't support it

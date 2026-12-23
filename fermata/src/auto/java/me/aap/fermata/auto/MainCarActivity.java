@@ -25,6 +25,7 @@ import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.os.OperationCanceledException;
 import android.os.SystemClock;
+import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -197,20 +198,35 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 		textWatcher = w;
 		getActivityDelegate().onSuccess(a -> {
 			if (a.getPrefs().getVoiceControlEnabledPref()) {
-				a.startSpeechRecognizer(null, true).onCompletion((q, err) -> {
-					stopInput();
+				// What is said is typed in, one utterance after another, until "stop listening" is
+				// said (what was typed in is confirmed then), the input is closed or the keyboard
+				// icon on the pill is tapped
+				a.startSpeechRecognizer(null, true, q -> {
+					if ((q == null) || q.isEmpty() || q.get(0).isBlank()) return;
+					if (!a().isInputActive()) {
+						a.stopVoiceControl(); // the input was confirmed and closed
+						return;
+					}
+					String t = q.get(0);
+					CharSequence old = editText.getText();
+					editText.setText(TextUtils.isEmpty(old) ? t : old + " " + t);
+					w.afterTextChanged(editText.getText());
+				}).onCompletion((q, err) -> {
 					if (err instanceof OperationCanceledException) {
+						// The keyboard icon on the pill was tapped: the input by hand instead
 						textWatcher = w;
 						editText.removeTextChangedListener(w);
 						editText.addTextChangedListener(w);
 						if (w instanceof OnEditorActionListener)
 							editText.setOnEditorActionListener((OnEditorActionListener) w);
 						a().startInput(editText);
-					} else if ((q != null) && !q.isEmpty()) {
-						editText.setText(q.get(0));
-						w.afterTextChanged(editText.getText());
-					} else {
-						stopInput();
+					} else if (err instanceof java.util.concurrent.CancellationException) {
+						// "stop listening" was said: confirm what was typed in, the way one
+						// utterance was confirmed before
+						if (a().isInputActive()) {
+							stopInput();
+							w.afterTextChanged(editText.getText());
+						}
 					}
 				});
 			} else {

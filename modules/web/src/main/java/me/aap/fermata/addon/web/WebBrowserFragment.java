@@ -110,6 +110,11 @@ public class WebBrowserFragment extends MainActivityFragment
 	}
 
 	@Override
+	public boolean hasVoiceAssistant() {
+		return true;
+	}
+
+	@Override
 	public boolean runVoiceText(String text) {
 		FermataWebView v = getWebView();
 		if ((v == null) || (v.getWebChromeClient() == null)) return false;
@@ -120,6 +125,10 @@ public class WebBrowserFragment extends MainActivityFragment
 	@Override
 	public void onPause() {
 		super.onPause();
+		// Leaving the screen ends the voice control that goes on listening (YouTube's screen too:
+		// it goes on listening through this class)
+		MainActivityDelegate a = (getContext() == null) ? null : MainActivityDelegate.get(getContext());
+		if (a != null) a.stopVoiceControl();
 		if (!BuildConfig.AUTO) return;
 		FermataWebView v = getWebView();
 		if (v == null) return;
