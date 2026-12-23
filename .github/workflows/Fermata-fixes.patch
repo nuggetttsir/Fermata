@@ -1,0 +1,928 @@
+diff -ruN a/fermata/src/auto/java/me/aap/fermata/auto/MainCarActivity.java b/fermata/src/auto/java/me/aap/fermata/auto/MainCarActivity.java
+--- a/fermata/src/auto/java/me/aap/fermata/auto/MainCarActivity.java
++++ b/fermata/src/auto/java/me/aap/fermata/auto/MainCarActivity.java
+@@ -25,6 +25,7 @@
+ import android.os.Bundle;
+ import android.os.OperationCanceledException;
+ import android.os.SystemClock;
++import android.text.TextUtils;
+ import android.text.TextWatcher;
+ import android.view.KeyEvent;
+ import android.view.MotionEvent;
+@@ -197,20 +198,35 @@
+ 		textWatcher = w;
+ 		getActivityDelegate().onSuccess(a -> {
+ 			if (a.getPrefs().getVoiceControlEnabledPref()) {
+-				a.startSpeechRecognizer(null, true).onCompletion((q, err) -> {
+-					stopInput();
++				// What is said is typed in, one utterance after another, until "stop listening" is
++				// said (what was typed in is confirmed then), the input is closed or the keyboard
++				// icon on the pill is tapped
++				a.startSpeechRecognizer(null, true, q -> {
++					if ((q == null) || q.isEmpty() || q.get(0).isBlank()) return;
++					if (!a().isInputActive()) {
++						a.stopVoiceControl(); // the input was confirmed and closed
++						return;
++					}
++					String t = q.get(0);
++					CharSequence old = editText.getText();
++					editText.setText(TextUtils.isEmpty(old) ? t : old + " " + t);
++					w.afterTextChanged(editText.getText());
++				}).onCompletion((q, err) -> {
+ 					if (err instanceof OperationCanceledException) {
++						// The keyboard icon on the pill was tapped: the input by hand instead
+ 						textWatcher = w;
+ 						editText.removeTextChangedListener(w);
+ 						editText.addTextChangedListener(w);
+ 						if (w instanceof OnEditorActionListener)
+ 							editText.setOnEditorActionListener((OnEditorActionListener) w);
+ 						a().startInput(editText);
+-					} else if ((q != null) && !q.isEmpty()) {
+-						editText.setText(q.get(0));
+-						w.afterTextChanged(editText.getText());
+-					} else {
+-						stopInput();
++					} else if (err instanceof java.util.concurrent.CancellationException) {
++						// "stop listening" was said: confirm what was typed in, the way one
++						// utterance was confirmed before
++						if (a().isInputActive()) {
++							stopInput();
++							w.afterTextChanged(editText.getText());
++						}
+ 					}
+ 				});
+ 			} else {
+diff -ruN a/fermata/src/main/java/me/aap/fermata/ui/activity/MainActivityDelegate.java b/fermata/src/main/java/me/aap/fermata/ui/activity/MainActivityDelegate.java
+--- a/fermata/src/main/java/me/aap/fermata/ui/activity/MainActivityDelegate.java
++++ b/fermata/src/main/java/me/aap/fermata/ui/activity/MainActivityDelegate.java
+@@ -90,6 +90,7 @@
+ import java.util.LinkedList;
+ import java.util.List;
+ import java.util.Locale;
++import java.util.function.Consumer;
+ 
+ import me.aap.fermata.FermataApplication;
+ import me.aap.fermata.R;
+@@ -427,6 +428,7 @@
+                 // just paused hands them away: let the media service take the buttons back.
+                 getMediaServiceBinder().getMediaSessionCallback().reclaimMediaButtons();
+                 closeGrid();
++                stopVoiceControl();
+                 for (FermataAddon addon : AddonManager.get().getAddons()) {
+                         if (addon instanceof FermataActivityAddon)
+                                 ((FermataActivityAddon) addon).onActivityPause(this);
+@@ -861,6 +863,8 @@
+         }
+ 
+         public void startVoiceAssistant() {
++                // The voice control that keeps on listening ends when the control that started it is used again
++                stopVoiceControl();
+                 ActivityFragment f = getActiveFragment();
+                 if (!(f instanceof MainActivityFragment) || !((MainActivityFragment) f).startVoiceAssistant())
+                         voiceSearch(getCurrentFocus());
+@@ -887,26 +891,114 @@
+                 return voiceHandler().handleGlobal(cmd, false);
+         }
+ 
++        /**
++         * Starts the voice control: what is said is run as a command of the app, and the listening goes
++         * on for the next command, the way the numbered grid does. With a text field in focus (or the
++         * text input of the car screen open) what is said is typed in instead: every utterance is added
++         * to the text of the field, and the listening goes on until "stop listening" is said.
++         */
+         private void voiceSearch(View focus) {
+-                startSpeechRecognizer().onSuccess(q -> {
+-                        if (focus instanceof EditText) {
+-                                ((EditText) focus).setText(q.get(0));
+-                                focus.requestFocus();
+-                        } else if (getAppActivity().isInputActive()) {
+-                                getAppActivity().setTextInput(q.get(0));
+-                        } else {
+-                                VoiceCommandHandler h = voiceCommandHandler;
+-                                if (h == null) h = voiceCommandHandler = new VoiceCommandHandler(this);
+-                                h.handle(q);
+-                        }
+-                });
++                if (focus instanceof EditText) {
++                        EditText et = (EditText) focus;
++                        startVoiceControl(q -> {
++                                if ((q == null) || q.isEmpty() || q.get(0).isBlank()) return;
++                                SpeechListener l = speechListener;
++                                if (l == null) return;
++                                if (!et.isAttachedToWindow()) {
++                                        l.destroy(); // the field is gone: the dictation is over
++                                        return;
++                                }
++                                typeIn(et, q.get(0));
++                        });
++                } else if (getAppActivity().isInputActive()) {
++                        StringBuilder typed = new StringBuilder();
++                        startVoiceControl(q -> {
++                                if ((q == null) || q.isEmpty() || q.get(0).isBlank()) return;
++                                SpeechListener l = speechListener;
++                                if (l == null) return;
++                                if (!getAppActivity().isInputActive()) {
++                                        l.destroy(); // the input was confirmed and closed
++                                        return;
++                                }
++                                if (typed.length() > 0) typed.append(' ');
++                                typed.append(q.get(0));
++                                getAppActivity().setTextInput(typed.toString());
++                        });
++                } else {
++                        startVoiceControl(q -> {
++                                if ((q == null) || q.isEmpty()) return;
++                                SpeechListener l = speechListener;
++                                if (l == null) return;
++                                runVoiceCommand(q.get(0), l);
++                        });
++                }
++        }
++
++        /** Adds one dictated utterance to the text of the field, the way a keyboard would. */
++        private static void typeIn(EditText et, String t) {
++                CharSequence old = et.getText();
++                et.setText(TextUtils.isEmpty(old) ? t : old + " " + t);
++                et.requestFocus();
++        }
++
++        /**
++         * Runs a spoken command of the voice control that goes on listening. While something is playing,
++         * the microphone may be hearing the playback itself, so what was said isn't taken for the title
++         * of something to play unless "play", "find" or "open" is said. The listening ends when the
++         * command shows a tab with a voice control of its own (the web pages, the chat): what is said
++         * there is answered by that control, started with the mic button, not by the commands of the app.
++         */
++        private void runVoiceCommand(String cmd, SpeechListener l) {
++                VoiceCommandHandler h = voiceHandler();
++                MediaSessionCallback cb = getMediaSessionCallback();
++                boolean silent = !(cb.isPlaying() || cb.isWebAudioActive());
++                boolean handled = h.handle(cmd, silent);
++                // "pause" and "stop" mean it: the playback isn't resumed when the listening is over
++                if (h.isPauseOrStop(cmd)) l.keepPaused();
++                if (!handled) l.show("? " + cmd);
++                if (isVoiceAssistantTab()) l.destroy();
++        }
++
++        private boolean isVoiceAssistantTab() {
++                ActivityFragment f = getActiveFragment();
++                return (f instanceof MainActivityFragment) && ((MainActivityFragment) f).hasVoiceAssistant();
++        }
++
++        /**
++         * The voice control that, like the numbered grid, keeps on listening after every command, until
++         * "stop listening" is said, the screen is left, or the control that started it is used again.
++         */
++        private void startVoiceControl(Consumer<List<String>> onCommand) {
++                startSpeechRecognizer(null, false, onCommand);
++        }
++
++        /** Ends the voice control that keeps on listening, if there is one. */
++        public void stopVoiceControl() {
++                SpeechListener l = speechListener;
++                if ((l != null) && l.keepsListening()) l.destroy();
++        }
++
++        /** Tells whether the voice control that keeps on listening is on right now. */
++        public boolean isVoiceControlActive() {
++                SpeechListener l = speechListener;
++                return (l != null) && l.keepsListening();
+         }
+ 
+         public FutureSupplier<List<String>> startSpeechRecognizer() {
+-                return startSpeechRecognizer(null, false);
++                return startSpeechRecognizer(null, false, null);
+         }
+ 
+         public FutureSupplier<List<String>> startSpeechRecognizer(String locale, boolean textInput) {
++                return startSpeechRecognizer(locale, textInput, null);
++        }
++
++        /**
++         * Starts the voice control that keeps on listening: what is said is passed to
++         * {@code onCommand}, command after command, until "stop listening" is said, the screen is left
++         * or the recognition keeps failing. The pill of the listening shows how to end it.
++         */
++        public FutureSupplier<List<String>> startSpeechRecognizer(String locale, boolean textInput,
++                                                                                                   @Nullable Consumer<List<String>> onCommand) {
+                 FutureSupplier<int[]> check =
+                                 isCarActivityNotMirror() ? completed(new int[]{PERMISSION_GRANTED}) :
+                                                 getAppActivity().checkPermissions(Manifest.permission.RECORD_AUDIO);
+@@ -928,7 +1020,7 @@
+                         // Don't cut the person off when they pause to think
+                         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L);
+                         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L);
+-                        speechListener = new SpeechListener(p, textInput);
++                        speechListener = new SpeechListener(p, textInput, onCommand);
+                         speechListener.start(i);
+                         return p;
+                 });
+@@ -959,7 +1051,9 @@
+                 EditText t = getAppActivity().createEditText(ctx);
+                 if (isCarActivity() && getPrefs().getVoiceControlEnabledPref()) {
+                         t.setOnLongClickListener(v -> {
+-                                startSpeechRecognizer().onSuccess(q -> t.setText(q.get(0)));
++                                // The dictation goes on, an utterance after another, until "stop
++                                // listening" is said
++                                voiceSearch(t);
+                                 return true;
+                         });
+                 }
+@@ -1297,27 +1391,68 @@
+                 }
+         }
+ 
++        /**
++         * Listens to what is said and shows the "listening" pill. The playback is paused meanwhile and
++         * resumes when the listening is over, unless it was paused or stopped on purpose. Either completes
++         * the promise with a single utterance, or goes on listening, command after command, the way the
++         * numbered grid does; then the playback goes on again as soon as something was said, or nothing
++         * was for a while, and the listening goes on over it.
++         */
+         private final class SpeechListener implements RecognitionListener {
++                /**
++                 * How long to keep listening for the first words: before giving up, and before the playback
++                 * paused for them goes on again while the listening goes on.
++                 */
++                private static final long LISTEN_MS = 10000;
++                /**
++                 * Gives up when the recognition fails this many times in a row; a pause between the
++                 * words isn't counted. The same as in the numbered grid.
++                 */
++                private static final int MAX_ERRORS = 8;
++                /** How the pill says that the listening goes on, and how it is ended. */
++                private static final String LISTENING_HINT = "Listening, say \"stop listening\" to end";
++                /** How long what was said can be read in the pill before the hint how to end comes back. */
++                private static final long HINT_MS = 2000;
+                 private final Promise<List<String>> promise;
++                /**
++                 * Runs what was said, command after command, as long as the listening goes on; null to
++                 * listen for a single utterance, which is what the promise is completed with.
++                 */
++                private final Consumer<List<String>> onCommand;
+                 private final boolean textInput;
+                 private final SpeechRecognizer recognizer;
+                 private final MaterialTextView text;
+                 private PlaybackStateCompat playbackState;
+-                /** How long to keep listening for the first words before giving up. */
+-                private static final long LISTEN_MS = 10000;
+                 private Intent intent;
+                 private long startTime;
+                 private boolean menuShown;
++                /** The way out was said: nothing starts the listening again. */
++                private boolean stopping;
+                 private View banner;
++                private int errors;
++                private int restarts;
++                /** Counts what was shown in the pill, so that the hint to come back doesn't replace it. */
++                private int shown;
+ 
+                 private SpeechListener(Promise<List<String>> promise, boolean textInput) {
++                        this(promise, textInput, null);
++                }
++
++                private SpeechListener(Promise<List<String>> promise, boolean textInput,
++                                                                Consumer<List<String>> onCommand) {
+                         this.promise = promise;
+                         this.textInput = textInput;
++                        this.onCommand = onCommand;
+                         recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
+                         recognizer.setRecognitionListener(this);
+                         text = new MaterialTextView(getContext());
+                 }
+ 
++                /** True if it goes on listening for the next command after what was said. */
++                boolean keepsListening() {
++                        return (onCommand != null);
++                }
++
+                 void start(Intent i) {
+                         var cb = getMediaSessionCallback();
+                         if (cb.isPlaying()) {
+@@ -1334,10 +1469,26 @@
+                         intent = i;
+                         startTime = SystemClock.uptimeMillis();
+                         recognizer.startListening(i);
++                        if (keepsListening()) {
++                                // The playback isn't held back any longer when nothing is said: the listening
++                                // goes on over it, as the numbered grid does
++                                postDelayed(() -> { if (speechListener == this) resumePlayback(); }, LISTEN_MS);
++                        }
+                 }
+ 
+                 void destroy() {
+                         removeBanner();
++                        resumePlayback();
++                        recognizer.destroy();
++                        if (promise != null) promise.cancel();
++                        if (speechListener == this) speechListener = null;
++                }
++
++                /**
++                 * Starts again the playback that was paused for the listening, unless it was paused or
++                 * stopped on purpose, or something else was done with it in the meantime.
++                 */
++                private void resumePlayback() {
+                         MediaSessionCallback cb = getMediaSessionCallback();
+                         PlaybackStateCompat state = cb.getPlaybackState();
+                         if ((playbackState != null) && (state.getState() == PlaybackStateCompat.STATE_PAUSED)) {
+@@ -1346,9 +1497,17 @@
+                                 }
+                         }
+                         playbackState = null;
+-                        recognizer.destroy();
+-                        promise.cancel();
+-                        if (speechListener == this) speechListener = null;
++                }
++
++                /** After "pause" or "stop": the playback stays as it is when the listening is over. */
++                void keepPaused() {
++                        playbackState = null;
++                }
++
++                /** Shows the text in the listening pill. */
++                void show(String s) {
++                        shown++;
++                        text.setText(s);
+                 }
+ 
+                 @Override
+@@ -1379,7 +1538,8 @@
+                         img.setImageResource(R.drawable.record_voice);
+                         img.setImageTintList(ColorStateList.valueOf(0xFFFF6700));
+                         layout.addView(img, new LinearLayoutCompat.LayoutParams(icon, icon));
+-                        text.setText("Listening");
++                        // Says how to end the listening that goes on
++                        text.setText(keepsListening() ? LISTENING_HINT : "Listening");
+                         text.setTextColor(0xFFFFFFFF);
+                         text.setTextSize(12);
+                         text.setSingleLine(true);
+@@ -1457,6 +1617,7 @@
+ 
+                 @Override
+                 public void onResults(Bundle b) {
++                        if (speechListener != this) return;
+                         List<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                         if (!textInput && (r != null) && GridOverlay.isOpenCommand(r)) {
+                                 var lang = intent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE);
+@@ -1464,7 +1625,34 @@
+                                 openGrid(r, lang);
+                                 return;
+                         }
+-                        if ((r != null) && !r.isEmpty()) text.setText(r.get(0));
++                        if ((r != null) && !r.isEmpty()) {
++                                shown++;
++                                text.setText(r.get(0));
++                        }
++
++                        if (onCommand != null) {
++                                errors = 0;
++                                // The way out, the same as from the numbered grid
++                                if (voiceHandler().isStopListening(r)) {
++                                        stopping = true;
++                                        postDelayed(this::closeBanner, 1000);
++                                        return;
++                                }
++                                onCommand.accept(r);
++                                // The listening goes on for the next command, as the numbered grid does: over the
++                                // playback, which goes on again after what was said. A command may have ended it.
++                                if (speechListener == this) {
++                                        resumePlayback();
++                                        listen(300);
++                                        // What was said could be read; the pill says again how to end
++                                        int s = shown;
++                                        postDelayed(() -> {
++                                                if ((speechListener == this) && (s == shown)) text.setText(LISTENING_HINT);
++                                        }, HINT_MS);
++                                }
++                                return;
++                        }
++
+                         postDelayed(this::closeBanner, 1000);
+                         promise.complete(r);
+                 }
+@@ -1472,39 +1660,71 @@
+                 @Override
+                 public void onPartialResults(Bundle b) {
+                         List<String> r = b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+-                        if ((r != null) && !r.isEmpty()) text.setText(r.get(0));
++                        if ((r != null) && !r.isEmpty()) {
++                                shown++;
++                                text.setText(r.get(0));
++                        }
+                 }
+ 
+                 @Override
+                 public void onError(int error) {
+-                        // The recognizer gives up after a few seconds of silence. Keep listening until LISTEN_MS has passed.
+-                        if (((error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) || (error == SpeechRecognizer.ERROR_NO_MATCH)) &&
+-                                        (intent != null) && (speechListener == this) &&
++                        if (speechListener != this) return;
++                        // The recognizer gives up after a few seconds of silence
++                        boolean silence = (error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) ||
++                                        (error == SpeechRecognizer.ERROR_NO_MATCH);
++
++                        if (keepsListening()) {
++                                // The listening goes on through the silence, as the numbered grid does, and
++                                // ends when the recognition keeps failing
++                                if (stopping) return;
++                                if ((error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) ||
++                                                (!silence && (++errors > MAX_ERRORS))) {
++                                        fail(error);
++                                        return;
++                                }
++                                listen(silence ? 150 : 800);
++                                return;
++                        }
++
++                        // Keep listening for the first words until LISTEN_MS has passed
++                        if (silence && (intent != null) &&
+                                         (SystemClock.uptimeMillis() - startTime < LISTEN_MS - 500)) {
+-                                postDelayed(() -> {
+-                                        if (speechListener != this) return;
+-                                        try {
+-                                                recognizer.cancel();
+-                                                recognizer.startListening(intent);
+-                                        } catch (Exception ex) {
+-                                                Log.e(ex, "Failed to restart speech recognition");
+-                                                promise.completeExceptionally(ex);
+-                                                closeBanner();
+-                                        }
+-                                }, 150);
++                                listen(150);
+                                 return;
+                         }
++                        fail(error);
++                }
+ 
++                private void fail(int error) {
+                         String msg = "Speech recognition failed with error code " + error;
+                         Log.e(msg);
+-                        promise.completeExceptionally(new IOException(msg));
+-                        closeBanner();
++                        if (promise != null) promise.completeExceptionally(new IOException(msg));
++                        destroy();
+ 
+                         if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                                 showAlert(getContext(), R.string.err_no_audio_record_perm);
+                         }
+                 }
+ 
++                /**
++                 * Starts the listening again after a command, a pause or an error. Only the restart asked
++                 * for last takes place.
++                 */
++                private void listen(long delay) {
++                        int restart = ++restarts;
++                        postDelayed(() -> {
++                                if ((speechListener != this) || stopping || (restart != restarts)) return;
++                                try {
++                                        recognizer.cancel();
++                                        recognizer.startListening(intent);
++                                } catch (Exception ex) {
++                                        Log.e(ex, "Failed to restart speech recognition");
++                                        if (promise != null) promise.completeExceptionally(ex);
++                                        destroy();
++                                }
++                        }, delay);
++                }
++
+                 @Override
+                 public void onBeginningOfSpeech() {
+                 }
+diff -ruN a/fermata/src/main/java/me/aap/fermata/ui/activity/VoiceCommandHandler.java b/fermata/src/main/java/me/aap/fermata/ui/activity/VoiceCommandHandler.java
+--- a/fermata/src/main/java/me/aap/fermata/ui/activity/VoiceCommandHandler.java
++++ b/fermata/src/main/java/me/aap/fermata/ui/activity/VoiceCommandHandler.java
+@@ -39,6 +39,8 @@
+  * @author Andrey Pavlenko
+  */
+ class VoiceCommandHandler {
++	/** "stop listening", as the numbered grid understands it: taken in every voice control language. */
++	private static final Pattern STOP_LISTENING = Pattern.compile("stop listening");
+ 	private static final String ACTION = "A";
+ 	private static final String LOCATION = "L";
+ 	private static final String QUERY = "Q";
+@@ -50,6 +52,7 @@
+ 	private Pattern aOpen;
+ 	private Pattern aPause;
+ 	private Pattern aStop;
++	private Pattern aStopListening;
+ 	private Pattern aPlay;
+ 	private Pattern aPlayFavorites;
+ 	private Pattern aSubOn;
+@@ -88,6 +91,7 @@
+ 		aOpen = compile(res, R.string.vcmd_action_open);
+ 		aPause = compile(res, R.string.vcmd_action_pause);
+ 		aStop = compile(res, R.string.vcmd_action_stop);
++		aStopListening = compile(res, R.string.vcmd_stop_listening);
+ 		aPlay = compile(res, R.string.vcmd_action_play);
+ 		aPlayFavorites = compile(res, R.string.vcmd_action_play_favorites);
+ 		aSubOn = compile(res, R.string.vcmd_action_sub_on);
+@@ -117,6 +121,15 @@
+ 	}
+ 
+ 	public boolean handle(String cmd) {
++		return handle(cmd, true);
++	}
++
++	/**
++	 * @param titleSearch false to not take what was said for the title of something to play, since the
++	 *                     microphone may be hearing the playback; what is said with "play", "find" or
++	 *                     "open" is taken anyway
++	 */
++	public boolean handle(String cmd, boolean titleSearch) {
+ 		init();
+ 		cmd = subst(cmd);
+ 
+@@ -216,6 +229,8 @@
+ 			if (location == null) {
+ 				MainActivityFragment f = activity.getActiveMainActivityFragment();
+ 				if ((f == null) || !f.isVoiceCommandsSupported()) return false;
++				// No title to play is asked for: what was heard may be the playback itself
++				if (!titleSearch && (cFindPlayOpen.group(m, ACTION) == null)) return false;
+ 				f.voiceCommand(vcmd);
+ 				return true;
+ 			}
+@@ -230,6 +245,33 @@
+ 		return false;
+ 	}
+ 
++	/**
++	 * True if one of the recognized variants asks to stop listening. The phrase of the voice control
++	 * language is taken, and English, the language of the numbered grid, is understood always.
++	 */
++	public boolean isStopListening(List<String> results) {
++		if ((results == null) || results.isEmpty()) return false;
++		for (String s : results) {
++			if (isStopListening(s)) return true;
++		}
++		return false;
++	}
++
++	public boolean isStopListening(String spoken) {
++		if (spoken == null) return false;
++		init();
++		// Lower case, without the trailing punctuation, as the numbered grid takes it
++		String c = spoken.toLowerCase(Locale.ROOT).trim().replaceAll("[.!?,]+$", "").replaceAll("\\s+", " ");
++		return STOP_LISTENING.matcher(c).matches() || aStopListening.matcher(c).matches();
++	}
++
++	/** True for "pause" and "stop": the playback isn't to be resumed after them. */
++	public boolean isPauseOrStop(String cmd) {
++		init();
++		cmd = subst(cmd);
++		return matches(aPause, cmd) || matches(aStop, cmd);
++	}
++
+ 	/** @return the id of the fragment that the spoken location (folders, favorites, tv...) stands for */
+ 	@IdRes
+ 	private int locationFragment(String location, AddonManager amgr) {
+diff -ruN a/fermata/src/main/java/me/aap/fermata/ui/fragment/MainActivityFragment.java b/fermata/src/main/java/me/aap/fermata/ui/fragment/MainActivityFragment.java
+--- a/fermata/src/main/java/me/aap/fermata/ui/fragment/MainActivityFragment.java
++++ b/fermata/src/main/java/me/aap/fermata/ui/fragment/MainActivityFragment.java
+@@ -71,6 +71,14 @@
+ 	}
+ 
+ 	/**
++	 * True if the tab has a voice control of its own, which {@link #startVoiceAssistant()} starts;
++	 * the voice control of the app hands over to it.
++	 */
++	public boolean hasVoiceAssistant() {
++		return false;
++	}
++
++	/**
+ 	 * Runs a spoken command (that was said after switching to this fragment).
+ 	 *
+ 	 * @return false if the fragment isn't ready yet or doesn't support it
+diff -ruN a/fermata/src/main/res/values-de/voice_cmd.xml b/fermata/src/main/res/values-de/voice_cmd.xml
+--- a/fermata/src/main/res/values-de/voice_cmd.xml
++++ b/fermata/src/main/res/values-de/voice_cmd.xml
+@@ -43,4 +43,5 @@
+     <string name="vcmd_ff">(überspringe|springe)[- ]vorwärts (?&lt;N&gt;\\d+|\\p{Lower}+) ?(?&lt;U&gt;(&time_unit_second;)|(&time_unit_minute;)|(&time_unit_hour;))</string>
+     <string name="vcmd_rw">(überspringe)|springe[- ]rückwärs (?&lt;N&gt;\\d+|\\p{Lower}+) ?(?&lt;U&gt;(&time_unit_second;)|(&time_unit_minute;)|(&time_unit_hour;))</string>
+     <string name="vcmd_find_play_open">(?&lt;A&gt;\\b(&action_find;)|(&action_play;)|(&action_open;)\\b)? ?((in )?(?&lt;L&gt;\\b(&location_folders;)|(&location_favorites;)|(&location_playlists;)|(&location_tv;)|(&location_youtube;)|(&location_browser;)\\b))? ?(?&lt;Q&gt;.+)</string>
++    <string name="vcmd_stop_listening">(hör auf (dem )?zuhören|zuhören beenden)</string>
+ </resources>
+\ No newline at end of file
+diff -ruN a/fermata/src/main/res/values-fr/voice_cmd.xml b/fermata/src/main/res/values-fr/voice_cmd.xml
+--- a/fermata/src/main/res/values-fr/voice_cmd.xml
++++ b/fermata/src/main/res/values-fr/voice_cmd.xml
+@@ -44,4 +44,5 @@
+     <string name="vcmd_rw">(retourner en arrière|rebobiner) (?&lt;N&gt;\\d+|\\p{Lower}+) ?(?&lt;U&gt;(&time_unit_second;)|(&time_unit_minute;)|(&time_unit_hour;))</string>
+     <string name="vcmd_find_play_open">(?&lt;A&gt;\\b(&action_find;)|(&action_play;)|(&action_open;)\\b)? ?((dans )?(?&lt;L&gt;\\b(&location_folders;)|(&location_favorites;)|(&location_playlists;)|(&location_tv;)|(&location_youtube;)|(&location_browser;)\\b))? ?(?&lt;Q&gt;.+)</string>
+     <string name="vcmd_chat">(discussion( ?gpt)?)(?&lt;Q&gt;.*)</string>
++    <string name="vcmd_stop_listening">(arrête(r)? d[\'’]écoute(r)?|arrête(r)? l[\'’]écoute|stop écoute)</string>
+ </resources>
+diff -ruN a/fermata/src/main/res/values-hr/voice_cmd.xml b/fermata/src/main/res/values-hr/voice_cmd.xml
+--- a/fermata/src/main/res/values-hr/voice_cmd.xml
++++ b/fermata/src/main/res/values-hr/voice_cmd.xml
+@@ -44,4 +44,5 @@
+     <string name="vcmd_rw">(skip back)|rewind (?&lt;N&gt;\\d+|\\p{Lower}+) ?(?&lt;U&gt;(&time_unit_second;)|(&time_unit_minute;)|(&time_unit_hour;))</string>
+     <string name="vcmd_find_play_open">(?&lt;A&gt;\\b(&action_find;)|(&action_play;)|(&action_open;)\\b)? ?((in )?(?&lt;L&gt;\\b(&location_folders;)|(&location_favorites;)|(&location_playlists;)|(&location_tv;)|(&location_youtube;)|(&location_browser;)\\b))? ?(?&lt;Q&gt;.+)</string>
+     <string name="vcmd_chat">(chat( ?gpt)?)(?&lt;Q&gt;.*)</string>
++    <string name="vcmd_stop_listening">(prestani slušati|dosta slušanja)</string>
+ </resources>
+\ No newline at end of file
+diff -ruN a/fermata/src/main/res/values-it/voice_cmd.xml b/fermata/src/main/res/values-it/voice_cmd.xml
+--- a/fermata/src/main/res/values-it/voice_cmd.xml
++++ b/fermata/src/main/res/values-it/voice_cmd.xml
+@@ -62,4 +62,5 @@
+     <string name="vcmd_ff">(salta |vai )?[- ]avanti (?&lt;N&gt;\\d+|\\p{Lower}+) ?(?&lt;U&gt;(&time_unit_second;)|(&time_unit_minute;)|(&time_unit_hour;))</string>
+     <string name="vcmd_rw">(salta |vai )?indietro (?&lt;N&gt;\\d+|\\p{Lower}+) ?(?&lt;U&gt;(&time_unit_second;)|(&time_unit_minute;)|(&time_unit_hour;))</string>
+     <string name="vcmd_find_play_open">(?&lt;A&gt;\\b(&action_find;)|(&action_play;)|(&action_open;)\\b)? ?((in |su |tra( le| i)? |ne(l|i|lla) )?(?&lt;L&gt;\\b(&location_folders;)|(&location_favorites;)|(&location_playlists;)|(&location_tv;)|(&location_youtube;)|(&location_browser;)\\b))? ?(?&lt;Q&gt;.+)</string>
++    <string name="vcmd_stop_listening">(smetti di ascoltare|basta ascoltare|stop ascolto)</string>
+ </resources>
+diff -ruN a/fermata/src/main/res/values-ja/voice_cmd.xml b/fermata/src/main/res/values-ja/voice_cmd.xml
+--- a/fermata/src/main/res/values-ja/voice_cmd.xml
++++ b/fermata/src/main/res/values-ja/voice_cmd.xml
+@@ -44,4 +44,5 @@
+     <string name="vcmd_rw">(skip back)|rewind (?&lt;N&gt;\\d+|\\p{Lower}+) ?(?&lt;U&gt;(&time_unit_second;)|(&time_unit_minute;)|(&time_unit_hour;))</string>
+     <string name="vcmd_find_play_open">(?&lt;A&gt;\\b(&action_find;)|(&action_play;)|(&action_open;)\\b)? ?((in )?(?&lt;L&gt;\\b(&location_folders;)|(&location_favorites;)|(&location_playlists;)|(&location_tv;)|(&location_youtube;)|(&location_browser;)\\b))? ?(?&lt;Q&gt;.+)</string>
+     <string name="vcmd_chat">(chat( ?gpt)?)(?&lt;Q&gt;.*)</string>
++    <string name="vcmd_stop_listening">stop listening</string>
+ </resources>
+\ No newline at end of file
+diff -ruN a/fermata/src/main/res/values-ko/voice_cmd.xml b/fermata/src/main/res/values-ko/voice_cmd.xml
+--- a/fermata/src/main/res/values-ko/voice_cmd.xml
++++ b/fermata/src/main/res/values-ko/voice_cmd.xml
+@@ -44,4 +44,5 @@
+     <string name="vcmd_rw">(skip back)|rewind (?&lt;N&gt;\\d+|\\p{Lower}+) ?(?&lt;U&gt;(&time_unit_second;)|(&time_unit_minute;)|(&time_unit_hour;))</string>
+     <string name="vcmd_find_play_open">(?&lt;A&gt;\\b(&action_find;)|(&action_play;)|(&action_open;)\\b)? ?((in )?(?&lt;L&gt;\\b(&location_folders;)|(&location_favorites;)|(&location_playlists;)|(&location_tv;)|(&location_youtube;)|(&location_browser;)\\b))? ?(?&lt;Q&gt;.+)</string>
+     <string name="vcmd_chat">(chat( ?gpt)?)(?&lt;Q&gt;.*)</string>
++    <string name="vcmd_stop_listening">stop listening</string>
+ </resources>
+\ No newline at end of file
+diff -ruN a/fermata/src/main/res/values-pt/voice_cmd.xml b/fermata/src/main/res/values-pt/voice_cmd.xml
+--- a/fermata/src/main/res/values-pt/voice_cmd.xml
++++ b/fermata/src/main/res/values-pt/voice_cmd.xml
+@@ -44,4 +44,5 @@
+     <string name="vcmd_rw">(skip back)|retroceder (?&lt;N&gt;\\d+|\\p{Lower}+) ?(?&lt;U&gt;(&time_unit_second;)|(&time_unit_minute;)|(&time_unit_hour;))</string>
+     <string name="vcmd_find_play_open">(?&lt;A&gt;\\b(&action_find;)|(&action_play;)|(&action_open;)\\b)? ?((in )?(?&lt;L&gt;\\b(&location_folders;)|(&location_favorites;)|(&location_playlists;)|(&location_tv;)|(&location_youtube;)|(&location_browser;)\\b))? ?(?&lt;Q&gt;.+)</string>
+     <string name="vcmd_chat">(chat( ?gpt)?)(?&lt;Q&gt;.*)</string>
++    <string name="vcmd_stop_listening">(par(a|e)(r|re)? de (ouvir|escutar)|p[aá]ra de escutar)</string>
+ </resources>
+\ No newline at end of file
+diff -ruN a/fermata/src/main/res/values-ro/voice_cmd.xml b/fermata/src/main/res/values-ro/voice_cmd.xml
+--- a/fermata/src/main/res/values-ro/voice_cmd.xml
++++ b/fermata/src/main/res/values-ro/voice_cmd.xml
+@@ -44,4 +44,5 @@
+     <string name="vcmd_rw">(omite înapoi)|derulează înapoi (?&lt;N&gt;\\d+|\\p{Mai jos}+) ?(?&lt;U&gt;(&time_unit_second;)|(&time_unit_minute;)|(&time_unit_hour;))</string>
+     <string name="vcmd_find_play_open">(?&lt;A&gt;\\b(&action_find;)|(&action_play;)|(&action_open;)\\b)? ?((in )?(?&lt;L&gt;\\b(&location_folders;)|(&location_favorites;)|(&location_playlists;)|(&location_tv;)|(&location_youtube;)|(&location_browser;)\\b))? ?(?&lt;Q&gt;.+)</string>
+     <string name="vcmd_chat">(chat( ?gpt)?)(?&lt;Q&gt;.*)</string>
++    <string name="vcmd_stop_listening">(opre[sșş]te( (ascultarea|s[ăaâ] (asculți|ascult)))|nu mai asculta)</string>
+ </resources>
+\ No newline at end of file
+diff -ruN a/fermata/src/main/res/values-ru/voice_cmd.xml b/fermata/src/main/res/values-ru/voice_cmd.xml
+--- a/fermata/src/main/res/values-ru/voice_cmd.xml
++++ b/fermata/src/main/res/values-ru/voice_cmd.xml
+@@ -44,4 +44,5 @@
+     <string name="vcmd_rw">(промота(ть|й)|перемота(ть|й))( назад)? (на )?(?&lt;N&gt;\\d+|\\p{Lower}+) ?(?&lt;U&gt;(&time_unit_second;)|(&time_unit_minute;)|(&time_unit_hour;))( назад)?</string>
+     <string name="vcmd_find_play_open">(?&lt;A&gt;\\b(&action_find;)|(&action_play;)|(&action_open;)\\b)? ?((в )?(?&lt;L&gt;\\b(&location_folders;)|(&location_favorites;)|(&location_playlists;)|(&location_tv;)|(&location_youtube;)|(&location_browser;)\\b))? ?(?&lt;Q&gt;.+)</string>
+     <string name="vcmd_chat">(чат( ?gpt)?)(?&lt;Q&gt;.*)</string>
++    <string name="vcmd_stop_listening">(хватит слушать|перестань слушать|останови прослушивание)</string>
+ </resources>
+\ No newline at end of file
+diff -ruN a/fermata/src/main/res/values-vi/voice_cmd.xml b/fermata/src/main/res/values-vi/voice_cmd.xml
+--- a/fermata/src/main/res/values-vi/voice_cmd.xml
++++ b/fermata/src/main/res/values-vi/voice_cmd.xml
+@@ -44,4 +44,5 @@
+     <string name="vcmd_rw">(bỏ qua quay lại)|tua lại (?&lt;N&gt;\\d+|\\p{Lower}+) ?(?&lt;U&gt;(&time_unit_second;)|(&time_unit_minute;)|(&time_unit_hour;))</string>
+     <string name="vcmd_find_play_open">(?&lt;A&gt;\\b(&action_find;)|(&action_play;)|(&action_open;)\\b)? ?((in )?(?&lt;L&gt;\\b(&location_folders;)|(&location_favorites;)|(&location_playlists;)|(&location_tv;)|(&location_youtube;)|(&location_browser;)\\b))? ?(?&lt;Q&gt;.+)</string>
+     <string name="vcmd_chat">(chat( ?gpt)?)(?&lt;Q&gt;.*)</string>
++    <string name="vcmd_stop_listening">(dừng lắng nghe|ngừng lắng nghe|thôi lắng nghe|dung lang nghe|ngung lang nghe)</string>
+ </resources>
+diff -ruN a/fermata/src/main/res/values-zh-rTW/voice_cmd.xml b/fermata/src/main/res/values-zh-rTW/voice_cmd.xml
+--- a/fermata/src/main/res/values-zh-rTW/voice_cmd.xml
++++ b/fermata/src/main/res/values-zh-rTW/voice_cmd.xml
+@@ -44,4 +44,5 @@
+     <string name="vcmd_rw">(skip back)|rewind (?&lt;N&gt;\\d+|\\p{Lower}+) ?(?&lt;U&gt;(&time_unit_second;)|(&time_unit_minute;)|(&time_unit_hour;))</string>
+     <string name="vcmd_find_play_open">(?&lt;A&gt;\\b(&action_find;)|(&action_play;)|(&action_open;)\\b)? ?((in )?(?&lt;L&gt;\\b(&location_folders;)|(&location_favorites;)|(&location_playlists;)|(&location_tv;)|(&location_youtube;)|(&location_browser;)\\b))? ?(?&lt;Q&gt;.+)</string>
+     <string name="vcmd_chat">(chat( ?gpt)?)(?&lt;Q&gt;.*)</string>
++    <string name="vcmd_stop_listening">stop listening</string>
+ </resources>
+\ No newline at end of file
+diff -ruN a/fermata/src/main/res/values/voice_cmd.xml b/fermata/src/main/res/values/voice_cmd.xml
+--- a/fermata/src/main/res/values/voice_cmd.xml
++++ b/fermata/src/main/res/values/voice_cmd.xml
+@@ -44,4 +44,5 @@
+     <string name="vcmd_rw">(skip back)|rewind (?&lt;N&gt;\\d+|\\p{Lower}+) ?(?&lt;U&gt;(&time_unit_second;)|(&time_unit_minute;)|(&time_unit_hour;))</string>
+     <string name="vcmd_find_play_open">(?&lt;A&gt;\\b(&action_find;)|(&action_play;)|(&action_open;)\\b)? ?((in )?(?&lt;L&gt;\\b(&location_folders;)|(&location_favorites;)|(&location_playlists;)|(&location_tv;)|(&location_youtube;)|(&location_browser;)\\b))? ?(?&lt;Q&gt;.+)</string>
+     <string name="vcmd_chat">(chat( ?gpt)?)(?&lt;Q&gt;.*)</string>
++    <string name="vcmd_stop_listening">stop listening</string>
+ </resources>
+\ No newline at end of file
+diff -ruN a/modules/chat/src/main/java/me/aap/fermata/addon/chat/ChatFragment.java b/modules/chat/src/main/java/me/aap/fermata/addon/chat/ChatFragment.java
+--- a/modules/chat/src/main/java/me/aap/fermata/addon/chat/ChatFragment.java
++++ b/modules/chat/src/main/java/me/aap/fermata/addon/chat/ChatFragment.java
+@@ -95,6 +95,9 @@
+ 	@Override
+ 	public void onPause() {
+ 		super.onPause();
++		// Leaving the screen ends the voice control that goes on listening
++		MainActivityDelegate a = MainActivityDelegate.get(requireContext());
++		if (a != null) a.stopVoiceControl();
+ 		ChatGpt.getInstance().removeBroadcastListener(this);
+ 		if (tts != null) tts.close();
+ 		tts = null;
+@@ -127,6 +130,11 @@
+ 	}
+ 
+ 	@Override
++	public boolean hasVoiceAssistant() {
++		return true;
++	}
++
++	@Override
+ 	public boolean startVoiceAssistant() {
+ 		ChatAddon a = AddonManager.get().getAddon(ChatAddon.class);
+ 		if (a == null) return false;
+diff -ruN a/modules/web/src/main/java/me/aap/fermata/addon/web/WebBrowserFragment.java b/modules/web/src/main/java/me/aap/fermata/addon/web/WebBrowserFragment.java
+--- a/modules/web/src/main/java/me/aap/fermata/addon/web/WebBrowserFragment.java
++++ b/modules/web/src/main/java/me/aap/fermata/addon/web/WebBrowserFragment.java
+@@ -110,6 +110,11 @@
+ 	}
+ 
+ 	@Override
++	public boolean hasVoiceAssistant() {
++		return true;
++	}
++
++	@Override
+ 	public boolean runVoiceText(String text) {
+ 		FermataWebView v = getWebView();
+ 		if ((v == null) || (v.getWebChromeClient() == null)) return false;
+@@ -120,6 +125,10 @@
+ 	@Override
+ 	public void onPause() {
+ 		super.onPause();
++		// Leaving the screen ends the voice control that goes on listening (YouTube's screen too:
++		// it goes on listening through this class)
++		MainActivityDelegate a = (getContext() == null) ? null : MainActivityDelegate.get(getContext());
++		if (a != null) a.stopVoiceControl();
+ 		if (!BuildConfig.AUTO) return;
+ 		FermataWebView v = getWebView();
+ 		if (v == null) return;
+diff -ruN a/modules/web/src/main/java/me/aap/fermata/addon/web/WebVoice.java b/modules/web/src/main/java/me/aap/fermata/addon/web/WebVoice.java
+--- a/modules/web/src/main/java/me/aap/fermata/addon/web/WebVoice.java
++++ b/modules/web/src/main/java/me/aap/fermata/addon/web/WebVoice.java
+@@ -565,20 +565,11 @@
+ 			MainActivityDelegate a = MainActivityDelegate.get(web.getContext());
+ 			a.getMediaSessionCallback().reassertFocus();
+ 			WebSpeech.stop(); // or the microphone would hear it
+-			show(web, "Listening...", 15000);
+-			busy(web, true);
+-			a.startSpeechRecognizer(null, false).main().onCompletion((q, err) -> {
+-				busy(web, false);
+-				if (err instanceof java.util.concurrent.CancellationException) {
+-					show(web, "", 1); // replaced by the grid overlay
+-				} else if (err != null) {
+-					Log.e(err, "Speech recognition failed");
+-					say(web, "Voice recognition failed");
+-				} else if ((q == null) || q.isEmpty() || q.get(0).isBlank()) {
+-					say(web, "Didn't catch that");
+-				} else {
+-					consumer.accept(q.get(0));
+-				}
++			// The listening goes on, an utterance after another, until "stop listening" is said;
++			// the app shows that it's listening with its pill
++			a.startSpeechRecognizer(null, false, q -> {
++				if ((q == null) || q.isEmpty() || q.get(0).isBlank()) return;
++				consumer.accept(q.get(0));
+ 			});
+ 		});
+ 	}
+@@ -598,10 +589,6 @@
+ 				", " + ms + ");", null);
+ 	}
+ 
+-	private static void busy(FermataWebView web, boolean busy) {
+-		web.evaluateJavascript("window.__fermataDict && window.__fermataDict.busy(" + busy + ");", null);
+-	}
+-
+ 	// ---------------------------------------------------------------------------------------------
+ 	// Commands
+ 	// ---------------------------------------------------------------------------------------------
+@@ -1063,14 +1050,26 @@
+ 	// Spoken feedback and reading aloud
+ 	// ---------------------------------------------------------------------------------------------
+ 
+-	/** Says the text, if the spoken feedback is turned on. */
++	/**
++	 * Says the text, if the spoken feedback is turned on. While the voice control that goes on
++	 * listening is up, nothing is said out: the microphone would hear the speech and take it for a
++	 * command.
++	 */
+ 	public static void speak(FermataWebView web, String text) {
++		MainActivityDelegate app = MainActivityDelegate.get(web.getContext());
++		if ((app != null) && app.isVoiceControlActive()) return;
+ 		WebBrowserAddon a = web.getAddon();
+ 		if ((a != null) && a.isVoiceFeedback()) WebSpeech.speak(web.getContext(), text);
+ 	}
+ 
+-	/** Reads the text out, whatever the spoken feedback setting is: the person asked for it. */
++	/**
++	 * Reads the text out, whatever the spoken feedback setting is: the person asked for it. The
++	 * microphone of the voice control that goes on listening would hear the reading and take it for
++	 * commands, so the listening ends before the reading starts.
++	 */
+ 	private static void readAloud(FermataWebView web, String text) {
++		MainActivityDelegate a = MainActivityDelegate.get(web.getContext());
++		if ((a != null) && a.isVoiceControlActive()) a.stopVoiceControl();
+ 		WebSpeech.speak(web.getContext(), text);
+ 	}
+ 
+@@ -1146,7 +1145,10 @@
+ 		web.evaluateJavascript(READ_TITLE_JS, r -> {
+ 			String t = jsString(r);
+ 			if ((t == null) || t.isBlank()) say(web, "There's no title");
+-			else say(web, t, 6000);
++			else {
++				show(web, t, 6000);
++				readAloud(web, t);
++			}
+ 		});
+ 	}
+ 
+diff -ruN a/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeFragment.java b/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeFragment.java
+--- a/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeFragment.java
++++ b/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeFragment.java
+@@ -234,6 +234,11 @@
+ 		return true;
+ 	}
+ 
++	@Override
++	public boolean hasVoiceAssistant() {
++		return true;
++	}
++
+ 	// Voice commands said after "YouTube tab" (e.g. "go to the YouTube tab and search for cats")
+ 	@Override
+ 	public boolean runVoiceText(String text) {
+diff -ruN a/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeWebView.java b/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeWebView.java
+--- a/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeWebView.java
++++ b/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeWebView.java
+@@ -854,27 +854,18 @@
+ 		}
+ 	}
+ 
++	/** Listens for the commands of the YouTube screen, one after another, until "stop listening". */
+ 	void listenAndPlay() {
+ 		post(() -> {
+ 			WebSpeech.stop(); // or the microphone would hear it
+ 			MainActivityDelegate.get(getContext()).getMediaSessionCallback().reassertFocus();
+-			voiceScript("if (window.__fermataVoice) { window.__fermataVoice.busy(true);" +
+-					" window.__fermataVoice.msg('Listening...', 15000); }");
+-			MainActivityDelegate.get(getContext()).startSpeechRecognizer(null, false).main()
+-					.onCompletion((q, err) -> {
+-						voiceScript("if (window.__fermataVoice) window.__fermataVoice.busy(false);");
+-						if (err instanceof java.util.concurrent.CancellationException) {
+-							voiceMessage(""); // replaced by the grid overlay
+-						} else if (err != null) {
+-							Log.e(err, "Speech recognition failed");
+-							voiceMessage("Voice recognition failed");
+-						} else if ((q == null) || q.isEmpty() || q.get(0).isBlank()) {
+-							voiceMessage("Didn't catch that");
+-						} else {
+-							Log.d("Voice command: ", q.get(0));
+-							handleVoiceCommand(q.get(0));
+-						}
+-					});
++			// The app shows the listening with its pill; the voice control goes on until
++			// "stop listening" is said, the screen is left or the recognition keeps failing
++			MainActivityDelegate.get(getContext()).startSpeechRecognizer(null, false, q -> {
++				if ((q == null) || q.isEmpty() || q.get(0).isBlank()) return;
++				Log.d("Voice command: ", q.get(0));
++				handleVoiceCommand(q.get(0));
++			});
+ 		});
+ 	}
+ 
+@@ -905,14 +896,21 @@
+ 
+ 	private boolean runOneVoiceCommand(String spoken) {
+ 		Matcher m = SEARCH_CMD.matcher(spoken);
+-		if (!m.matches()) {
+-			// What is not a command is the title of a video to play
+-			if (!youtubeCommand(spoken) && !WebVoice.run(this, spoken, true)) playByTitle(spoken);
++		if (m.matches()) {
++			String query = m.group(1).replaceAll("[.!?,]+$", "").trim();
++			if (query.isEmpty()) voiceMessage("Say what to search for");
++			else searchFor(query);
+ 			return true;
+ 		}
+-		String query = m.group(1).replaceAll("[.!?,]+$", "").trim();
+-		if (query.isEmpty()) voiceMessage("Say what to search for");
+-		else searchFor(query);
++		if (youtubeCommand(spoken) || WebVoice.run(this, spoken, true)) return true;
++		// What is not a command is the title of a video on the page to play. But when the video
++		// plays out loud, the microphone hears it: what is said isn't taken for a title then.
++		MediaSessionCallback cb = MainActivityDelegate.get(getContext()).getMediaSessionCallback();
++		if (cb.isPlaying() || cb.isWebAudioActive()) {
++			voiceMessage("Pause the video, then say the title, or say \"search\" and what to find");
++			return true;
++		}
++		playByTitle(spoken);
+ 		return true;
+ 	}
+ 
