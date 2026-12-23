@@ -169,12 +169,8 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
                                         ACTION_SKIP_TO_NEXT | ACTION_SKIP_TO_QUEUE_ITEM | ACTION_REWIND | ACTION_FAST_FORWARD |
                                         ACTION_SEEK_TO | ACTION_SET_REPEAT_MODE | ACTION_SET_SHUFFLE_MODE;
         // While the app is on screen and nothing is loaded, the session briefly reports playing, every
-        // IDLE_PULSE_INTERVAL ms for IDLE_PULSE_LENGTH ms - see pulseIdlePlayback(). The interval is
-        // short, so that the media buttons (e.g. the one set to "Activate voice control") reach the app
-        // about a second after it has been opened: the car usually misses the first pulse, which starts
-        // right away, while the screen is still coming up, and an app that hasn't played anything yet
-        // receives nothing - the next chance to become the car's media source must come fast.
-        private static final long IDLE_PULSE_INTERVAL = 1000;
+        // IDLE_PULSE_INTERVAL ms for IDLE_PULSE_LENGTH ms - see pulseIdlePlayback()
+        private static final long IDLE_PULSE_INTERVAL = 9000;
         private static final long IDLE_PULSE_LENGTH = 1000;
         // A reclaim pulse (see reclaimMediaButtons()) runs RECLAIM_DELAY ms after the event that has
         // triggered it, at most once per RECLAIM_INTERVAL ms, and keeps repeating every
