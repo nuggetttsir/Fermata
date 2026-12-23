@@ -932,7 +932,7 @@ public class MainActivityDelegate extends ActivityDelegate
                                         return;
                                 }
                                 typeIn(et, q.get(0));
-                        });
+                        }, false);
                 } else if (getAppActivity().isInputActive()) {
                         StringBuilder typed = new StringBuilder();
                         startVoiceControl(q -> {
@@ -946,14 +946,14 @@ public class MainActivityDelegate extends ActivityDelegate
                                 if (typed.length() > 0) typed.append(' ');
                                 typed.append(q.get(0));
                                 getAppActivity().setTextInput(typed.toString());
-                        });
+                        }, false);
                 } else {
                         startVoiceControl(q -> {
                                 if ((q == null) || q.isEmpty()) return;
                                 SpeechListener l = speechListener;
                                 if (l == null) return;
                                 runVoiceCommand(q.get(0), l);
-                        });
+                        }, true);
                 }
         }
 
@@ -968,9 +968,9 @@ public class MainActivityDelegate extends ActivityDelegate
          * Runs a spoken command of the voice control that goes on listening. While something is playing,
          * the microphone may be hearing the playback itself, so what was said isn't taken for the title
          * of something to play unless "play", "find" or "open" is said. Saying "play" ends the listening:
-         * the playback starts again, and nothing is listened for after. The listening also ends when the
-         * command shows a tab with a voice control of its own (the web pages, the chat): what is said
-         * there is answered by that control, started with the mic button, not by the commands of the app.
+         * the playback starts again, and nothing is listened for after. When the command shows a tab with
+         * a voice control of its own (the web pages, the chat), the listening goes on, and what is said
+         * from now on is run by that tab: the commands follow the tab (see {@link SpeechListener#runCommand}).
          */
         private void runVoiceCommand(String cmd, SpeechListener l) {
                 VoiceCommandHandler h = voiceHandler();
@@ -982,7 +982,7 @@ public class MainActivityDelegate extends ActivityDelegate
                 // "play" starts the playback again: there is nothing left to listen for
                 else if (h.isPlay(cmd)) l.finishSoon();
                 if (!handled) l.show("? " + cmd);
-                if (isVoiceAssistantTab()) l.destroy();
+                if (isVoiceAssistantTab()) l.followActiveTab();
         }
 
         private boolean isVoiceAssistantTab() {
@@ -995,8 +995,8 @@ public class MainActivityDelegate extends ActivityDelegate
          * "stop listening" or "play" is said, the screen is left, or the control that started it is used
          * again.
          */
-        private void startVoiceControl(Consumer<List<String>> onCommand) {
-                startSpeechRecognizer(null, false, onCommand);
+        private void startVoiceControl(Consumer<List<String>> onCommand, boolean followTab) {
+                startSpeechRecognizer(null, false, onCommand, followTab);
         }
 
         /**
@@ -1040,7 +1040,25 @@ public class MainActivityDelegate extends ActivityDelegate
 
         public FutureSupplier<List<String>> startSpeechRecognizer(String locale, boolean textInput,
                                                                                                    @Nullable Consumer<List<String>> onCommand) {
-                return startSpeechRecognizer(locale, textInput, onCommand, null);
+                return startSpeechRecognizer(locale, textInput, onCommand, null, false);
+        }
+
+        /**
+         * The same as {@link #startSpeechRecognizer(String, boolean, Consumer)}, with
+         * {@code followTab}: what is said goes to the tab shown at the moment (see
+         * {@link SpeechListener#runCommand}), so that the voice control works on every tab, no matter
+         * which one it was started on.
+         */
+        public FutureSupplier<List<String>> startSpeechRecognizer(String locale, boolean textInput,
+                                                                                                   @Nullable Consumer<List<String>> onCommand,
+                                                                                                   boolean followTab) {
+                return startSpeechRecognizer(locale, textInput, onCommand, null, followTab);
+        }
+
+        public FutureSupplier<List<String>> startSpeechRecognizer(String locale, boolean textInput,
+                                                                                                   @Nullable Consumer<List<String>> onCommand,
+                                                                                                   @Nullable String firstCmd) {
+                return startSpeechRecognizer(locale, textInput, onCommand, firstCmd, false);
         }
 
         /**
@@ -1053,7 +1071,8 @@ public class MainActivityDelegate extends ActivityDelegate
          */
         public FutureSupplier<List<String>> startSpeechRecognizer(String locale, boolean textInput,
                                                                                                    @Nullable Consumer<List<String>> onCommand,
-                                                                                                   @Nullable String firstCmd) {
+                                                                                                   @Nullable String firstCmd,
+                                                                                                   boolean followTab) {
                 FutureSupplier<int[]> check =
                                 isCarActivityNotMirror() ? completed(new int[]{PERMISSION_GRANTED}) :
                                                 getAppActivity().checkPermissions(Manifest.permission.RECORD_AUDIO);
@@ -1080,7 +1099,7 @@ public class MainActivityDelegate extends ActivityDelegate
                         // the next command, when the listening starts again right away
                         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L);
                         i.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1000L);
-                        speechListener = new SpeechListener(p, textInput, onCommand, firstCmd);
+                        speechListener = new SpeechListener(p, textInput, onCommand, firstCmd, followTab);
                         speechListener.start(i);
                         return p;
                 });
@@ -1480,6 +1499,13 @@ public class MainActivityDelegate extends ActivityDelegate
                  * listen for a single utterance, which is what the promise is completed with.
                  */
                 private final Consumer<List<String>> onCommand;
+                /**
+                 * True if what is said is to be run by the tab shown at the moment, when it has a voice
+                 * control of its own (see {@link #runCommand}): the commands follow the tab, and the voice
+                 * control works on every tab, no matter which one it was started on. It's set also when a
+                 * command of the app shows such a tab (see {@link #runVoiceCommand}).
+                 */
+                private boolean followTab;
                 private final boolean textInput;
                 /** A command said together with the wake word ("hey play"): it runs as soon as the microphone is up. */
                 private String firstCmd;
@@ -1505,20 +1531,22 @@ public class MainActivityDelegate extends ActivityDelegate
                 private int shown;
 
                 private SpeechListener(Promise<List<String>> promise, boolean textInput) {
-                        this(promise, textInput, null, null);
+                        this(promise, textInput, null, null, false);
                 }
 
                 private SpeechListener(Promise<List<String>> promise, boolean textInput,
                                                                 Consumer<List<String>> onCommand) {
-                        this(promise, textInput, onCommand, null);
+                        this(promise, textInput, onCommand, null, false);
                 }
 
                 private SpeechListener(Promise<List<String>> promise, boolean textInput,
-                                                                Consumer<List<String>> onCommand, @Nullable String firstCmd) {
+                                                                Consumer<List<String>> onCommand, @Nullable String firstCmd,
+                                                                boolean followTab) {
                         this.promise = promise;
                         this.textInput = textInput;
                         this.onCommand = onCommand;
                         this.firstCmd = firstCmd;
+                        this.followTab = followTab;
                         recognizer = SpeechRecognizer.createSpeechRecognizer(getContext());
                         recognizer.setRecognitionListener(this);
                         text = new MaterialTextView(getContext());
@@ -1527,6 +1555,51 @@ public class MainActivityDelegate extends ActivityDelegate
                 /** True if it goes on listening for the next command after what was said. */
                 boolean keepsListening() {
                         return (onCommand != null);
+                }
+
+                /**
+                 * What is said from now on goes to the tab shown at the moment (see {@link #runCommand}).
+                 */
+                void followActiveTab() {
+                        followTab = true;
+                }
+
+                /**
+                 * Hands what was said to the tab shown now, when it runs the voice control of its own (the
+                 * web pages): the commands follow the tab, so that they work on every one of them, no
+                 * matter where the voice control was started. When such a tab isn't ready yet (its page
+                 * is still loading), what was said is repeated to it, instead of being run by the tab the
+                 * control was started on. What a tab without the voice control of its own doesn't claim
+                 * goes to the commands of the app.
+                 */
+                private void runCommand(List<String> r) {
+                        if (followTab && (r != null) && !r.isEmpty() && !r.get(0).isBlank()) {
+                                ActivityFragment f = getActiveFragment();
+                                if (f instanceof MainActivityFragment mf) {
+                                        if (mf.runVoiceText(r.get(0))) return;
+                                        // The tab runs its own voice control but isn't ready yet: what was said
+                                        // waits for it, it isn't run on the tab the control was started on
+                                        if (mf.hasVoiceAssistant()) {
+                                                deliverVoiceCommand(mf, r, 0);
+                                                return;
+                                        }
+                                }
+                                // The tab shown doesn't run a voice control of its own: the command of the app
+                                // runs it, the same as if the control was started on this tab
+                                runVoiceCommand(r.get(0), this);
+                                return;
+                        }
+                        if (onCommand != null) onCommand.accept(r);
+                }
+
+                /** Repeats what was said to the tab, until its voice control is up to run it. */
+                private void deliverVoiceCommand(MainActivityFragment mf, List<String> r, int attempt) {
+                        if ((speechListener != this) || (attempt >= 80)) {
+                                Log.e("Failed to hand the command over to the tab: ", r.get(0));
+                                return;
+                        }
+                        if ((getActiveFragment() == mf) && mf.runVoiceText(r.get(0))) return;
+                        postDelayed(() -> deliverVoiceCommand(mf, r, attempt + 1), 100);
                 }
 
                 void start(Intent i) {
@@ -1735,7 +1808,7 @@ public class MainActivityDelegate extends ActivityDelegate
                                         finishSoon();
                                         return;
                                 }
-                                onCommand.accept(r);
+                                runCommand(r);
                                 // The listening goes on for the next command, as the numbered grid does. The
                                 // playback that was paused for the listening stays paused for the whole
                                 // listening: it goes on again when the voice control is over. A command may
