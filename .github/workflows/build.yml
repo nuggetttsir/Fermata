@@ -1,0 +1,44 @@
+# Build Fermata AI APK on GitHub Actions (copy-paste this file exactly)
+# Save it in your fork as: .github/workflows/build.yml
+name: Build Fermata AI APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get the upstream Fermata source
+        uses: actions/checkout@v4
+        with:
+          repository: AndreyPavlenko/Fermata
+          ref: master
+          path: Fermata
+
+      - name: Apply the AI patch
+        run: |
+          cd Fermata
+          patch -p1 --forward --fuzz=3 < "$GITHUB_WORKSPACE/fermata-ai.patch"
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Build the APK
+        run: |
+          cd Fermata
+          echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
+          NO_GS=true ./gradlew :fermata:assembleMobileDebug --no-daemon
+
+      - name: Upload the APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Fermata-AI-APK
+          path: Fermata/fermata/build/outputs/apk/**/*.apk
