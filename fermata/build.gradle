@@ -97,6 +97,7 @@ android {
 
 dependencies {
     implementation project(':utils')
+    testImplementation libs.orgJson
     implementation libs.androidxMedia
     implementation libs.androidxAppcompat
     implementation libs.androidMaterial

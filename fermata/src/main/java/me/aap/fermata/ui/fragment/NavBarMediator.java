@@ -78,27 +78,34 @@ public class NavBarMediator extends PrefNavBarMediator
 		AddonManager amgr = getAddonManager();
 		Context ctx = nb.getContext();
 
-		for (String name : names) {
-			switch (name) {
-				case "folders":
-					items.add(
-							create(ctx, R.id.folders_fragment, me.aap.utils.R.drawable.folder, R.string.folders,
-									items.size() < max));
-					continue;
-				case "favorites":
-					items.add(
-							create(ctx, R.id.favorites_fragment, R.drawable.favorite_filled, R.string.favorites,
-									items.size() < max));
-					continue;
-				case "playlists":
-					items.add(create(ctx, R.id.playlists_fragment, R.drawable.playlist, R.string.playlists,
-							items.size() < max));
-					continue;
-				case "menu":
-					items.add(create(ctx, R.id.menu, me.aap.utils.R.drawable.menu, R.string.menu,
-							items.size() < max));
-					continue;
-			}
+			for (String name : names) {
+				switch (name) {
+					case "folders":
+						items.add(
+								create(ctx, R.id.folders_fragment, me.aap.utils.R.drawable.folder, R.string.folders,
+										items.size() < max));
+						continue;
+					case "favorites":
+						items.add(
+								create(ctx, R.id.favorites_fragment, R.drawable.favorite_filled, R.string.favorites,
+										items.size() < max));
+						continue;
+					case "playlists":
+						items.add(create(ctx, R.id.playlists_fragment, R.drawable.playlist, R.string.playlists,
+								items.size() < max));
+						continue;
+					case "assistant":
+						if (FermataApplication.get().getPreferenceStore()
+								.getBooleanPref(me.aap.fermata.ai.AssistantPrefs.ASSISTANT_ENABLED)) {
+							items.add(create(ctx, R.id.assistant_fragment, R.drawable.assistant,
+									R.string.assistant_title, items.size() < max));
+						}
+						continue;
+					case "menu":
+						items.add(create(ctx, R.id.menu, me.aap.utils.R.drawable.menu, R.string.menu,
+								items.size() < max));
+						continue;
+				}
 
 			FermataAddon a = amgr.getAddon(name);
 			if (a instanceof FermataFragmentAddon) {
@@ -318,12 +325,13 @@ public class NavBarMediator extends PrefNavBarMediator
 
 	private Collection<String> getLayout(NavBarView nb) {
 		AddonManager amgr = FermataApplication.get().getAddonManager();
-		Set<String> names = newLinkedHashSet(BuildConfig.ADDONS.length + 4);
+		Set<String> names = newLinkedHashSet(BuildConfig.ADDONS.length + 5);
 		String[] pref = getPreferenceStore(nb).getStringArrayPref(getPref(nb));
 		CollectionUtils.addAll(names, pref);
 		names.add("folders");
 		names.add("favorites");
 		names.add("playlists");
+		names.add("assistant");
 		for (AddonInfo ai : BuildConfig.ADDONS) {
 			FermataAddon a = amgr.getAddon(ai.className);
 			if (a instanceof FermataFragmentAddon) names.add(ai.className);
@@ -336,6 +344,7 @@ public class NavBarMediator extends PrefNavBarMediator
 		if (id == R.id.folders_fragment) return "folders";
 		else if (id == R.id.favorites_fragment) return "favorites";
 		else if (id == R.id.playlists_fragment) return "playlists";
+		else if (id == R.id.assistant_fragment) return "assistant";
 		else if (id == R.id.menu) return "menu";
 
 		AddonManager amgr = getAddonManager();

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Palette of the AI assistant: premium automotive dark accents. -->
+<resources>
+	<color name="assistant_accent">#7C4DFF</color>
+	<color name="assistant_bubble">#26FFFFFF</color>
+	<color name="assistant_user_bubble">#337C4DFF</color>
+	<color name="assistant_error">#B00020</color>
+	<color name="assistant_chip_bg">#1FFFFFFF</color>
+</resources>

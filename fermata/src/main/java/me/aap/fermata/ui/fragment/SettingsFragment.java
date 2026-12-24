@@ -699,6 +699,9 @@ public class SettingsFragment extends MainActivityFragment
 			}
 		}
 
+		// AI assistant
+		me.aap.fermata.ai.AssistantSettings.contribute(set, a.getPrefs());
+
 		return new PreferenceViewAdapter(set) {
 			@Override
 			public void setPreferenceSet(PreferenceSet set) {

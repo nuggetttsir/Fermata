@@ -460,6 +460,11 @@ public class MainActivityDelegate extends ActivityDelegate
                 getMediaServiceBinder().getMediaSessionCallback().removeAssistant(this);
                 getPrefs().removeBroadcastListener(this);
                 if (speechListener != null) speechListener.destroy();
+                // Release the AI assistant resources bound to this activity (TTS engine, listeners)
+                {
+                        me.aap.fermata.ai.AssistantManager am = me.aap.fermata.ai.AssistantManager.get(this);
+                        if (am != null) am.destroy();
+                }
 
                 for (FermataAddon addon : AddonManager.get().getAddons()) {
                         if (addon instanceof FermataActivityAddon)
@@ -770,6 +775,8 @@ public class MainActivityDelegate extends ActivityDelegate
                         return new AudioEffectsFragment();
                 } else if (id == R.id.subtitles_fragment) {
                         return new SubtitlesFragment();
+                } else if (id == R.id.assistant_fragment) {
+                        return new me.aap.fermata.ai.AssistantFragment();
                 }
                 ActivityFragment f = FermataApplication.get().getAddonManager().createFragment(id);
                 return (f != null) ? f : super.createFragment(id);
@@ -981,7 +988,17 @@ public class MainActivityDelegate extends ActivityDelegate
                 if (h.isPauseOrStop(cmd)) l.keepPaused();
                 // "play" starts the playback again: there is nothing left to listen for
                 else if (h.isPlay(cmd)) l.finishSoon();
-                if (!handled) l.show("? " + cmd);
+                if (!handled) {
+                        // Unhandled by the classic voice control: give the AI assistant a chance,
+                        // when enabled. It answers with speech and adds a turn to its own UI.
+                        me.aap.fermata.ai.AssistantManager am = me.aap.fermata.ai.AssistantManager.get(this);
+                        if ((am != null) && am.isEnabled()) {
+                                am.processText(cmd, true);
+                                if (isVoiceAssistantTab()) l.followActiveTab();
+                                return;
+                        }
+                        l.show("? " + cmd);
+                }
                 if (isVoiceAssistantTab()) l.followActiveTab();
         }
 

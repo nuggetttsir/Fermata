@@ -397,4 +397,36 @@
     <string name="err_failed_to_download">Failed to download %1$s</string>
     <string name="err_no_audio_record_perm">Audio recording permission is not granted</string>
     <string name="err_failed_start_service">Failed to start service: %s</string>
+    <!-- AI assistant -->
+    <string name="assistant_title">AI Assistant</string>
+    <string name="assistant_mic">Talk to the assistant</string>
+    <string name="assistant_hint">Type a request, e.g. "play something relaxing"</string>
+    <string name="assistant_send">Send</string>
+    <string name="assistant_memory">Memory</string>
+    <string name="assistant_settings">Settings</string>
+    <string name="assistant_enable">Enable AI assistant</string>
+    <string name="assistant_enable_sub">Natural-language voice and text assistant</string>
+    <string name="assistant_tts">Speak replies</string>
+    <string name="assistant_tts_sub">Answer with text-to-speech</string>
+    <string name="assistant_learning">Let the assistant learn</string>
+    <string name="assistant_learning_sub">Remember favorite artists, genres and channels. Turn off to stop learning.</string>
+    <string name="assistant_context">Use context</string>
+    <string name="assistant_context_sub">Time of day, network and connection state for better suggestions. No location is used.</string>
+    <string name="assistant_session">Expected listening session</string>
+    <string name="assistant_trip">Estimated trip duration</string>
+    <string name="assistant_cloud">Cloud AI provider</string>
+    <string name="assistant_cloud_enable">Enable cloud provider</string>
+    <string name="assistant_cloud_enable_sub">OpenAI-compatible chat completions endpoint. The assistant works offline without it.</string>
+    <string name="assistant_cloud_url">Provider URL</string>
+    <string name="assistant_cloud_key">API key</string>
+    <string name="assistant_cloud_model">Model</string>
+    <string name="assistant_cloud_timeout">Request timeout (seconds)</string>
+    <string name="assistant_memory_count">The assistant remembers %1$d preferences:</string>
+    <string name="assistant_memory_empty">Nothing is remembered yet. The assistant learns as you use it.</string>
+    <string name="assistant_memory_delete">Delete</string>
+    <string name="assistant_memory_clear">Clear all memory and history</string>
+    <string name="assistant_memory_cleared">Assistant memory cleared</string>
+    <string name="assistant_settings_car_hint">For safety, change AI settings only when the car is parked.</string>
+    <string name="assistant_not_available">The assistant is not available in the background. Open the app first.</string>
+
 </resources>
