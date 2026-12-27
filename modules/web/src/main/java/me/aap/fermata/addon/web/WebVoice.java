@@ -26,6 +26,7 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import me.aap.fermata.ui.activity.CommandChain;
 import me.aap.fermata.ui.activity.MainActivityDelegate;
 import me.aap.fermata.ui.activity.TabVoiceCommand;
 import me.aap.utils.log.Log;
@@ -475,7 +476,13 @@ public final class WebVoice {
 														 Predicate<String> extraKnown, Predicate<String> single) {
 		String t = clean(spoken);
 		if (t.isEmpty()) return;
-		runParts(web, split(web, t, youtube, extraKnown), 0, single);
+		List<String> parts = new ArrayList<>();
+		if (TabVoiceCommand.parse(t) != null) {
+			parts.add(t);
+		} else {
+			for (String p : CommandChain.split(t)) parts.addAll(split(web, p, youtube, extraKnown));
+		}
+		runParts(web, parts, 0, single);
 		// "play" starts the video again: there is nothing left to listen for after it - the same as
 		// in the voice control of the app
 		if (isPlayCommand(t)) MainActivityDelegate.get(web.getContext()).finishVoiceControl();
@@ -489,17 +496,63 @@ public final class WebVoice {
 	private static void runParts(FermataWebView web, List<String> parts, int i, Predicate<String> single) {
 		if (i >= parts.size()) return;
 		String p = parts.get(i);
+		boolean pickNext = (i + 1 < parts.size()) && CommandChain.isPick(parts.get(i + 1));
+		boolean search = pickNext && p.matches("(?:search|google|look up)\\b.*");
 
-		if (!single.test(p)) {
-			show(web, "Didn't understand: " + p, 4000);
-			speak(web, "Sorry, I didn't understand");
-			return;
-		}
+		Runnable run = () -> {
+			if (!single.test(p)) {
+				show(web, "Didn't understand: " + p, 4000);
+				speak(web, "Sorry, I didn't understand");
+				return;
+			}
+			if (i + 1 >= parts.size()) return;
+			Runnable next = () -> runParts(web, parts, i + 1, single);
+			// Give this command time to take effect (a page to load...) before the next one
+			if (pickNext) web.postDelayed(() -> whenResults(web, search, next, 0, 0), 500);
+			else web.postDelayed(() -> afterLoad(web, next, 0), 900);
+		};
 
-		// Give this command time to take effect (a page to load...) before the next one
-		if (i + 1 < parts.size()) {
-			web.postDelayed(() -> afterLoad(web, () -> runParts(web, parts, i + 1, single), 0), 900);
-		}
+		// Before the very first pick the results may still be loading too
+		if ((i == 0) && CommandChain.isPick(p)) whenResults(web, false, () -> runPick(web, parts, single), 0, 0);
+		// Mark the links that are already here, so they are not taken for the results of the search
+		else if (search) web.evaluateJavascript(MARK_OLD_JS, r -> run.run());
+		else run.run();
+	}
+
+	/** The first command picks a result, and the results are there now. */
+	private static void runPick(FermataWebView web, List<String> parts, Predicate<String> single) {
+		if (!single.test(parts.get(0))) return;
+		if (parts.size() > 1) web.postDelayed(() -> afterLoad(web,
+				() -> runParts(web, parts, 1, single), 0), 900);
+	}
+
+	private static final String MARK_OLD_JS =
+			"document.querySelectorAll('a[href]').forEach(function (a) { a.__fermataOld = true; });";
+
+	private static final String RESULTS_JS = """
+			(function (search) {
+			  var yt = /(^|\\.)youtube\\.com$/.test(location.hostname);
+			  if (search && yt && location.pathname !== '/results') return false;
+			  var l = document.querySelectorAll(yt ? 'a[href*="/watch?"],a[href*="/shorts/"]' : 'a[href]');
+			  for (var i = 0; i < l.length; i++) {
+			    if (!l[i].__fermataOld && l[i].getClientRects().length &&
+			        !l[i].closest('.html5-video-player,#player,ytm-player')) return true;
+			  }
+			  return false;
+			})(__SEARCH__)""";
+
+	/**
+	 * Runs r as soon as the results are on the page: seen twice in a row, since they appear bit by
+	 * bit. Gives up after 30 seconds rather than clicking the wrong thing.
+	 */
+	private static void whenResults(FermataWebView web, boolean search, Runnable r, int seen, int n) {
+		web.evaluateJavascript(RESULTS_JS.replace("__SEARCH__", String.valueOf(search)), res -> {
+			// A page that never reports being fully loaded is not waited for longer than 5 seconds
+			boolean ready = "true".equals(res) && ((web.getProgress() >= 100) || (n >= 20));
+			if (ready && (seen >= 1)) r.run();
+			else if (n >= 120) say(web, "The results didn't load");
+			else web.postDelayed(() -> whenResults(web, search, r, ready ? seen + 1 : 0, n + 1), 250);
+		});
 	}
 
 	private static void afterLoad(FermataWebView web, Runnable r, int n) {
@@ -570,6 +623,14 @@ public final class WebVoice {
 	public static void dictate(FermataWebView web) {
 		listen(web, text -> {
 			Log.d("Dictation: ", text);
+			// "cats and then click the first video" is a search followed by a command, not just text
+			List<String> parts = CommandChain.split(text);
+			if (parts.size() > 1) {
+				String q = parts.get(0);
+				if (!clean(q).startsWith("search")) parts.set(0, "search " + q);
+				var f = MainActivityDelegate.get(web.getContext()).getActiveMainActivityFragment();
+				if ((f != null) && f.runVoiceText(String.join(" and then ", parts))) return;
+			}
 			web.evaluateJavascript("window.__fermataDict && window.__fermataDict.insert(" +
 					JSONObject.quote(text) + ");", null);
 		});

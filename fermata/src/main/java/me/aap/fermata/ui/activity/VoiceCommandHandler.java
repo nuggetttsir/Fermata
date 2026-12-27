@@ -31,6 +31,7 @@ import me.aap.fermata.media.service.MediaSessionCallback;
 import me.aap.fermata.ui.fragment.FavoritesFragment;
 import me.aap.fermata.ui.fragment.MainActivityFragment;
 import me.aap.fermata.ui.fragment.MediaLibFragment;
+import me.aap.utils.app.App;
 import me.aap.utils.log.Log;
 import me.aap.utils.text.PatternCompat;
 import me.aap.utils.text.SharedTextBuilder;
@@ -147,6 +148,10 @@ class VoiceCommandHandler {
 		// Only "hey", "ok", "please" and the like was said: noise, not a command
 		if (cmd.isEmpty()) return true;
 
+		List<String> parts = CommandChain.split(cmd);
+		if (parts.size() > 1) return handleChain(parts, titleSearch);
+		cmd = parts.get(0);
+
 		// "YouTube tab", "Browser tab", "Internet tab" (+ whatever is said after them)
 		if (TabVoiceCommand.run(activity, cmd)) return true;
 
@@ -257,6 +262,37 @@ class VoiceCommandHandler {
 		}
 
 		return false;
+	}
+
+	/** Several commands in one sentence, one after another. */
+	private boolean handleChain(List<String> parts, boolean titleSearch) {
+		// "cats and then click the first video": there's nothing to click before a search
+		String first = parts.get(0);
+		if (CommandChain.isPick(parts.get(1)) &&
+				!first.matches("(?:search|find|play|watch|open|go|scroll|click|youtube|browser)\\b.*")) {
+			parts.set(0, "search " + first);
+		}
+		// A web page runs the whole chain itself and waits for each command to take effect
+		MainActivityFragment f = activity.getActiveMainActivityFragment();
+		if (isWebPage(f) && f.runVoiceText(String.join(" and then ", parts))) return true;
+		if (!handle(parts.get(0), titleSearch)) return false;
+		List<String> rest = parts.subList(1, parts.size());
+		App.get().getHandler().postDelayed(() -> runRest(rest, titleSearch, 0), 2000);
+		return true;
+	}
+
+	private void runRest(List<String> rest, boolean titleSearch, int attempt) {
+		MainActivityFragment f = activity.getActiveMainActivityFragment();
+		String all = String.join(" and then ", rest);
+		if (!isWebPage(f)) handle(all, titleSearch);
+		else if (!f.runVoiceText(all) && (attempt < 50))
+			App.get().getHandler().postDelayed(() -> runRest(rest, titleSearch, attempt + 1), 100);
+	}
+
+	private static boolean isWebPage(MainActivityFragment f) {
+		if (f == null) return false;
+		int id = f.getFragmentId();
+		return (id == R.id.youtube_fragment) || (id == R.id.web_browser_fragment);
 	}
 
 	/**
