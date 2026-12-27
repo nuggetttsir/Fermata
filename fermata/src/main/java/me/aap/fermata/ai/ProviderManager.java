@@ -26,6 +26,10 @@ public class ProviderManager implements NluEngine {
 	/** Observes provider switches - surfaced in the UI so failures are never silent. */
 	public interface Listener {
 		void onProviderChanged(@NonNull String name);
+
+		/** The cloud provider failed and the offline engine took over. */
+		default void onProviderError(@NonNull String message) {
+		}
 	}
 
 	public ProviderManager(@NonNull Listener listener) {
@@ -64,7 +68,7 @@ public class ProviderManager implements NluEngine {
 		AiProvider p = cloud.get();
 		if ((p != null) && p.isAvailable()) {
 			return p.understand(utterance, history)
-					.timeout(12_000L)
+					.timeout(p.timeoutMillis())
 					.then(
 							r -> {
 								if ((r.intent == NluResult.Intent.UNKNOWN) && !r.offline) {
@@ -80,6 +84,10 @@ public class ProviderManager implements NluEngine {
 							e -> {
 								// Cloud failed or timed out: fall back to the offline engine
 								Log.w("Cloud NLU failed, falling back to offline: ", e);
+								String msg = e.getMessage();
+								listener.onProviderError((e instanceof java.util.concurrent.TimeoutException) ?
+										"the request timed out" :
+										(msg != null) ? msg : e.getClass().getSimpleName());
 								lastUsed = offline.getName();
 								listener.onProviderChanged(offline.getName());
 								return offline.understand(utterance, history);

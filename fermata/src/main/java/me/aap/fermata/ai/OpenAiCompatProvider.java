@@ -9,10 +9,16 @@ import static me.aap.utils.async.Completed.failed;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.security.NoSuchAlgorithmException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
+
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLParameters;
 
 import androidx.annotation.NonNull;
 
@@ -67,7 +73,15 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 					"\"volume\": \"...\", \"ordinal\": \"...\", \"subject\": \"...\", \"fav_action\": \"...\"," +
 					"\"eq_target\": \"...\", \"eq_delta\": \"...\", \"memory_action\": \"...\"}, " +
 					"\"reply\": \"short friendly spoken answer\"}. " +
-					"Use UNKNOWN if the utterance is not about media control. Never invent media titles.";
+					"Use CHAT for general questions and conversation that are not media commands, and " +
+					"answer them in reply (max 2 sentences). Use UNKNOWN only if you cannot tell " +
+					"what the user means. Never invent media titles.";
+
+	private static final String GEMINI_URL =
+			"https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
+	private static final String GEMINI_MODEL = "gemini-3.5-flash-lite";
+	/** Thinking models spend part of this budget before writing any answer. */
+	private static final int MAX_TOKENS = 2048;
 
 	private final Config cfg;
 
@@ -78,7 +92,41 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 	@Override
 	@NonNull
 	public String getName() {
-		return "Cloud (" + cfg.getStringPref(CLOUD_MODEL) + ")";
+		String url = endpoint(cfg.getStringPref(CLOUD_URL));
+		return "Cloud (" + model(url, cfg.getStringPref(CLOUD_MODEL)) + ")";
+	}
+
+	@Override
+	public long timeoutMillis() {
+		// One second more than the HTTP timeout, so that the HTTP error is reported first
+		return (Math.max(2, cfg.getIntPref(CLOUD_TIMEOUT)) + 1) * 1000L;
+	}
+
+	/** Completes a server or base address to the full chat-completions endpoint. */
+	@NonNull
+	static String endpoint(@NonNull String url) {
+		String u = url.trim();
+		while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
+		if (u.isEmpty()) return u;
+		if (!u.contains("://")) u = "https://" + u;
+		// Google has a single OpenAI-compatible endpoint, whatever path was typed
+		if (u.matches("(?i)https?://generativelanguage\\.googleapis\\.com(:443)?(/.*)?")) {
+			return GEMINI_URL;
+		}
+		if (u.endsWith("/chat/completions")) return u;
+		if (u.endsWith("/v1") || u.endsWith("/openai")) return u + "/chat/completions";
+		boolean hostOnly = u.indexOf('/', u.indexOf("://") + 3) < 0;
+		return hostOnly ? u + "/v1/chat/completions" : u;
+	}
+
+	/** For Google: replaces values that can't be a Gemini model, such as "v1beta". */
+	@NonNull
+	static String model(@NonNull String endpoint, @NonNull String model) {
+		String m = model.trim();
+		if (!GEMINI_URL.equals(endpoint)) return m;
+		if (m.startsWith("models/")) m = m.substring("models/".length());
+		boolean invalid = m.isEmpty() || m.matches("v[0-9]+(alpha|beta)?") || m.startsWith("gpt-");
+		return invalid ? GEMINI_MODEL : m;
 	}
 
 	@Override
@@ -91,7 +139,8 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 																								@NonNull List<ConversationManager.Turn> history) {
 		if (!isAvailable()) return failed(new IllegalStateException("Cloud provider is not configured"));
 		String key = cfg.getStringPref(CLOUD_KEY).trim();
-		String model = cfg.getStringPref(CLOUD_MODEL).trim();
+		String url = endpoint(cfg.getStringPref(CLOUD_URL));
+		String model = model(url, cfg.getStringPref(CLOUD_MODEL));
 		int timeout = Math.max(2, cfg.getIntPref(CLOUD_TIMEOUT));
 
 		try {
@@ -107,11 +156,11 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 			JSONObject body = new JSONObject();
 			body.put("model", model);
 			body.put("temperature", 0.2);
-			body.put("max_tokens", 300);
+			body.put("max_tokens", MAX_TOKENS);
 			body.put("messages", msgs);
 
 			String json = body.toString();
-			return cfg.postJson(cfg.getStringPref(CLOUD_URL), json, timeout).map(resp -> parse(utterance, resp));
+			return cfg.postJson(url, json, timeout).map(resp -> parse(utterance, resp));
 		} catch (Exception e) {
 			return failed(e);
 		}
@@ -178,7 +227,8 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 																		 @NonNull List<ConversationManager.Turn> history) {
 		if (!isAvailable()) return failed(new IllegalStateException("Cloud provider is not configured"));
 		String key = cfg.getStringPref(CLOUD_KEY).trim();
-		String model = cfg.getStringPref(CLOUD_MODEL).trim();
+		String url = endpoint(cfg.getStringPref(CLOUD_URL));
+		String model = model(url, cfg.getStringPref(CLOUD_MODEL));
 		int timeout = Math.max(2, cfg.getIntPref(CLOUD_TIMEOUT));
 		try {
 			JSONArray msgs = new JSONArray();
@@ -194,9 +244,9 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 			JSONObject body = new JSONObject();
 			body.put("model", model);
 			body.put("temperature", 0.5);
-			body.put("max_tokens", 150);
+			body.put("max_tokens", MAX_TOKENS);
 			body.put("messages", msgs);
-			return cfg.postJson(cfg.getStringPref(CLOUD_URL), body.toString(), timeout)
+			return cfg.postJson(url, body.toString(), timeout)
 					.map(resp -> {
 						JSONObject root = new JSONObject(resp);
 						return root.getJSONArray("choices").getJSONObject(0)
@@ -247,7 +297,8 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 			HttpConnection.connect(o -> {
 				o.url(url);
 				o.method = HttpMethod.POST;
-				o.responseTimeout = (int) TimeUnit.SECONDS.toMillis(timeoutSec);
+				o.responseTimeout = timeoutSec; // HttpConnection counts in seconds
+				o.sslEngine = NetworkConfig::verifyingSslEngine;
 				o.builder = b -> {
 					b.addHeader(HttpHeader.ACCEPT);
 					b.addHeader(HttpHeader.CONTENT_TYPE, "application/json");
@@ -259,11 +310,16 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 					p.completeExceptionally(err);
 					return failed(err);
 				}
-				if (resp.getStatusCode() != HttpStatusCode.OK) {
-					err = new java.io.IOException("Provider request failed: HTTP " +
-							resp.getStatusCode() + " " + resp.getReason());
-					p.completeExceptionally(err);
-					return failed(err);
+				int status = resp.getStatusCode();
+				if (status != HttpStatusCode.OK) {
+					// Read the body: it says what is wrong and keeps the connection usable
+					return resp.getPayload((bb, perr) -> {
+						String detail = (perr == null) ? errorDetail(text(bb)) : "";
+						IOException ex = new IOException("HTTP " + status +
+								(detail.isEmpty() ? "" : ": " + detail));
+						p.completeExceptionally(ex);
+						return completedVoid();
+					});
 				}
 				return resp.getPayload((bb, perr) -> {
 					if (perr != null) {
@@ -271,8 +327,7 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 						return failed(perr);
 					}
 					try {
-						bb = IoUtils.getFrom(bb);
-						p.complete(new String(bb.array(), bb.arrayOffset(), bb.remaining(), UTF_8));
+						p.complete(text(bb));
 					} catch (Exception e) {
 						p.completeExceptionally(e);
 						return failed(e);
@@ -282,6 +337,39 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 			});
 
 			return p.main();
+		}
+
+		private static String text(ByteBuffer bb) {
+			if (!bb.hasRemaining()) return "";
+			bb = IoUtils.getFrom(bb);
+			return new String(bb.array(), bb.arrayOffset(), bb.remaining(), UTF_8);
+		}
+
+		/** The shared HTTP client accepts any certificate - not acceptable for an API key. */
+		private static SSLEngine verifyingSslEngine(String host, int port) {
+			try {
+				SSLEngine engine = SSLContext.getDefault().createSSLEngine(host, port);
+				engine.setUseClientMode(true);
+				SSLParameters params = engine.getSSLParameters();
+				params.setEndpointIdentificationAlgorithm("HTTPS");
+				engine.setSSLParameters(params);
+				return engine;
+			} catch (NoSuchAlgorithmException ex) {
+				throw new IllegalStateException(ex);
+			}
+		}
+	}
+
+	/** The message of an error response: {"error":{"message":..}}, possibly inside an array. */
+	@NonNull
+	static String errorDetail(@NonNull String body) {
+		try {
+			String s = body.trim();
+			JSONObject o = s.startsWith("[") ? new JSONArray(s).getJSONObject(0) : new JSONObject(s);
+			String m = o.getJSONObject("error").getString("message");
+			return (m.length() > 200) ? m.substring(0, 200) + "..." : m;
+		} catch (Exception e) {
+			return "";
 		}
 	}
 }

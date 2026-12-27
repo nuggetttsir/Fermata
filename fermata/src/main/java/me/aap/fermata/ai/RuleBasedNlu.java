@@ -58,6 +58,7 @@ public class RuleBasedNlu implements NluEngine {
 	private static final Pattern P_FORGET = Pattern.compile("^(?:forget(?: about)?|remove) (?<subject>.+)$");
 	private static final Pattern P_IPTV_ON = Pattern.compile("\\b(?:what'?s on|what is on|what'?s playing on|tv program|program information|epg)\\b");
 	private static final Pattern P_OPEN_SECTION = Pattern.compile("^(?:open|show|go to|switch to)(?: the)? (?<section>folders?|favorites?|playlists?|tv(?: channels?)?|iptv|history|settings|equalizer|assistant)(?: .*)?$");
+	private static final Pattern P_OPEN_WEB = Pattern.compile("^(?:open|show|go to|go on|switch to)(?: the| my)? (?<section>you ?tube|(?:web )?browser)(?: tab| section| page)?$");
 	private static final Pattern P_HISTORY = Pattern.compile("\\b(?:playback history|what did i (?:listen|play)|recently played|show(?: me)? (?:my )?history)\\b");
 	private static final Pattern P_ORDINAL_WORD = Pattern.compile("\\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\\b");
 
@@ -114,6 +115,11 @@ public class RuleBasedNlu implements NluEngine {
 
 		// Sections ("open playlists", "show tv channels") - before the media actions, because
 		// "open" is both a section and a search verb
+		Matcher wm = P_OPEN_WEB.matcher(input);
+		if (wm.matches()) {
+			String web = wm.group("section").endsWith("browser") ? "web" : "youtube";
+			return res(NluResult.Intent.OPEN_SECTION, original, Map.of(NluResult.SLOT_SECTION, web));
+		}
 		Matcher om = P_OPEN_SECTION.matcher(input);
 		if (om.matches()) {
 			Map<String, String> slots = new HashMap<>(2);

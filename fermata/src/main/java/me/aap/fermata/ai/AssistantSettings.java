@@ -158,6 +158,7 @@ public final class AssistantSettings implements AssistantPrefs {
 				.setTitle(R.string.assistant_settings)
 				.setView(sv)
 				.setPositiveButton(android.R.string.ok, (d, w) -> {
+					box.clearFocus(); // fields are saved when they lose focus
 					if (ad instanceof me.aap.fermata.ui.activity.MainActivityDelegate a) {
 						AssistantManager.obtain(a).configureCloudProvider();
 					}

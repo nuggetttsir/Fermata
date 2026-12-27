@@ -119,4 +119,20 @@ public class OpenAiProviderParseTest {
 					OpenAiCompatProvider.SYSTEM_PROMPT.contains(i.name()));
 		}
 	}
+
+	@Test
+	public void completesGeminiSettings() {
+		String url = OpenAiCompatProvider.endpoint("https://generativelanguage.googleapis.com");
+		assertEquals("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", url);
+		assertEquals("gemini-3.5-flash-lite", OpenAiCompatProvider.model(url, "v1beta"));
+		assertEquals("gemini-3.8-flash", OpenAiCompatProvider.model(url, "models/gemini-3.8-flash"));
+	}
+
+	@Test
+	public void completesOtherAddresses() {
+		String full = "https://api.openai.com/v1/chat/completions";
+		assertEquals(full, OpenAiCompatProvider.endpoint(full));
+		assertEquals(full, OpenAiCompatProvider.endpoint("https://api.openai.com/v1/"));
+		assertEquals(full, OpenAiCompatProvider.endpoint("api.openai.com"));
+	}
 }

@@ -188,4 +188,11 @@ public class RuleBasedNluTest {
 		assertEquals(-1, RuleBasedNlu.toNumber("banana"));
 	}
 
+	@Test
+	public void opensYoutubeTab() throws Exception {
+		NluResult r = nlu("go on the YouTube tab");
+		assertEquals(NluResult.Intent.OPEN_SECTION, r.intent);
+		assertEquals("youtube", r.slot(NluResult.SLOT_SECTION));
+	}
+
 }

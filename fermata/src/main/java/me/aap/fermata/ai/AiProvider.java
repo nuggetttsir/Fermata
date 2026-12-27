@@ -20,6 +20,11 @@ public interface AiProvider extends NluEngine {
 	/** True when the provider is configured and may be tried right now. */
 	boolean isAvailable();
 
+	/** How long to wait for an answer before falling back to the offline engine. */
+	default long timeoutMillis() {
+		return 12_000L;
+	}
+
 	/**
 	 * @param utterance what the user said or typed
 	 * @param history   recent conversation turns (alternating user/assistant), may be empty

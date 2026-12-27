@@ -132,6 +132,11 @@ public class AssistantManager implements AssistantPrefs {
 			public void onProviderChanged(@NonNull String name) {
 				broadcast(l -> l.onProviderChanged(name));
 			}
+
+			@Override
+			public void onProviderError(@NonNull String message) {
+				postMessage(false, "Cloud AI error: " + message, true);
+			}
 		});
 		configureCloudProvider();
 		this.speech = new SpeechRecognitionManager(new SpeechRecognitionManager.Owner() {
@@ -394,11 +399,9 @@ public class AssistantManager implements AssistantPrefs {
 	}
 
 	public void configureCloudProvider() {
-		if (store.getBooleanPref(CLOUD_ENABLED) && !store.getStringPref(CLOUD_KEY).isBlank()) {
-			providers.setCloudProvider(new OpenAiCompatProvider(new OpenAiCompatProvider.NetworkConfig(store)));
-		} else {
-			providers.setCloudProvider(null);
-		}
+		// Always installed: isAvailable() reads the current settings on every request, so
+		// changes made on the settings page apply without restarting the app
+		providers.setCloudProvider(new OpenAiCompatProvider(new OpenAiCompatProvider.NetworkConfig(store)));
 	}
 
 	public void destroy() {

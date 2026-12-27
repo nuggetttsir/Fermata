@@ -458,7 +458,20 @@ public class FermataControllers implements AssistantControls {
 		@Override
 		public boolean showSection(@NonNull String section) {
 			int id;
-			switch (section) {
+			// The cloud AI may answer "YouTube" or "youtube tab"
+			String name = section.toLowerCase(java.util.Locale.ROOT)
+					.replaceAll(" (tab|section|page)$", "").replace(" ", "");
+			switch (name) {
+				case "youtube":
+					id = R.id.youtube_fragment;
+					if (!AddonManager.get().hasAddon(id)) return false;
+					break;
+				case "web":
+				case "browser":
+				case "webbrowser":
+					id = R.id.web_browser_fragment;
+					if (!AddonManager.get().hasAddon(id)) return false;
+					break;
 				case "folders":
 					id = R.id.folders_fragment;
 					break;
