@@ -499,6 +499,7 @@ public class AssistantManager implements AssistantPrefs {
 
 	private int talkSession;
 	private int talkCount;
+	private int talkErrors;
 	private boolean resumeMedia;
 	private boolean resumeWeb;
 
@@ -533,12 +534,26 @@ public class AssistantManager implements AssistantPrefs {
 		controllers.app().showTransient("Listening\u2026 say \"stop listening\" to finish");
 		speech.listen().main().onCompletion((r, err) -> {
 			if (session != talkSession) return;
-			if ((err != null) || (r == null) || r.cancelled || r.noSpeech || r.text.isEmpty() ||
-					((conversation.getPending() == null) && ScreenCommands.isEndOfTalk(r.text))) {
-				if ((r != null) && (r.error != null)) controllers.app().showTransient(r.error);
+			boolean failed = (err != null) || (r == null) || (r.error != null);
+			if (!failed && !r.text.isEmpty() && (conversation.getPending() == null) &&
+					ScreenCommands.clean(r.text).equals("stop listening")) {
 				endTalk();
 				return;
 			}
+			// Silence and failures don't end the talk: listen again, unless it keeps failing
+			if (failed || r.cancelled || r.noSpeech || r.text.isEmpty()) {
+				talkErrors = failed ? talkErrors + 1 : 0;
+				if (talkErrors > 8) {
+					if ((r != null) && (r.error != null)) controllers.app().showTransient(r.error);
+					endTalk();
+				} else {
+					delegate.getHandler().postDelayed(() -> {
+						if (session == talkSession) listenTurn(session);
+					}, failed ? 1000 : 250);
+				}
+				return;
+			}
+			talkErrors = 0;
 
 			String said = ScreenCommands.clean(r.text);
 			if (said.matches("(?:pause|stop|hold on|wait)\\b.*")) resumeMedia = resumeWeb = false;
@@ -550,15 +565,18 @@ public class AssistantManager implements AssistantPrefs {
 				if (session != talkSession) return;
 				if ((answer != null) && !answer.isEmpty()) controllers.app().showTransient(answer);
 				MediaSessionCallback cb = delegate.getMediaSessionCallback();
-				// With something playing the microphone would hear it, and the grid has its own
-				if (resumeMedia || resumeWeb || cb.isPlaying() || cb.isWebAudioActive() ||
-						(ScreenCommands.grid(said) != null)) {
-					endTalk();
-				} else {
-					listenTurn(session);
-				}
+				// What was started now replaces what was paused for listening
+				if (cb.isPlaying() || cb.isWebAudioActive()) resumeMedia = resumeWeb = false;
+				// The grid takes the microphone
+				if (ScreenCommands.grid(said) != null) endTalk();
+				else listenTurn(session);
 			});
 		});
+	}
+
+	/** Ends the talk, if there is one. */
+	public void stopTalk() {
+		if (talkSession != 0) toggleTalk();
 	}
 
 	private void endTalk() {

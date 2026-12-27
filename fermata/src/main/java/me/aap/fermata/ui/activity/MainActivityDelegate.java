@@ -442,6 +442,8 @@ public class MainActivityDelegate extends ActivityDelegate
                 wakeWordListener.pause();
                 closeGrid();
                 stopVoiceControl();
+                var ai = me.aap.fermata.ai.AssistantManager.get(this);
+                if (ai != null) ai.stopTalk();
                 for (FermataAddon addon : AddonManager.get().getAddons()) {
                         if (addon instanceof FermataActivityAddon)
                                 ((FermataActivityAddon) addon).onActivityPause(this);
@@ -1033,7 +1035,7 @@ public class MainActivityDelegate extends ActivityDelegate
                 // "pause" and "stop" mean it: the playback isn't resumed when the listening is over
                 if (h.isPauseOrStop(cmd)) l.keepPaused();
                 // "play" starts the playback again: there is nothing left to listen for
-                else if (h.isPlay(cmd)) l.finishSoon();
+                else if (h.isPlay(cmd)) l.keepPaused();
                 if (!handled) {
                         // Unhandled by the classic voice control: give the AI assistant a chance,
                         // when enabled. It answers with speech and adds a turn to its own UI.
@@ -1084,7 +1086,6 @@ public class MainActivityDelegate extends ActivityDelegate
                 SpeechListener l = speechListener;
                 if ((l == null) || !l.keepsListening()) return;
                 l.keepPaused();
-                l.finishSoon();
         }
 
         /** Tells whether the voice control that keeps on listening is on right now. */
@@ -1911,12 +1912,11 @@ public class MainActivityDelegate extends ActivityDelegate
                                 // The listening goes on through the silence, as the numbered grid does, and
                                 // ends when the recognition keeps failing
                                 if (stopping) return;
-                                if ((error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) ||
-                                                (!silence && (++errors > MAX_ERRORS))) {
+                                if ((error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) ) {
                                         fail(error);
                                         return;
                                 }
-                                listen(silence ? 150 : 800);
+                                listen(silence ? 150 : (++errors > MAX_ERRORS) ? 5000 : 800);
                                 return;
                         }
 
@@ -2020,7 +2020,6 @@ public class MainActivityDelegate extends ActivityDelegate
                 SpeechListener l = speechListener;
                 if ((l != null) && l.keepsListening()) {
                         l.keepPaused();
-                        l.finishSoon();
                         return;
                 }
                 if (attempt < 20) postDelayed(() -> finishVoiceControlSoon(attempt + 1), 100);

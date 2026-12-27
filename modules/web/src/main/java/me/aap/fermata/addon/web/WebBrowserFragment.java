@@ -134,7 +134,7 @@ public class WebBrowserFragment extends MainActivityFragment
 		// Leaving the screen ends the voice control that goes on listening (YouTube's screen too:
 		// it goes on listening through this class)
 		MainActivityDelegate a = (getContext() == null) ? null : MainActivityDelegate.get(getContext());
-		if (a != null) a.stopVoiceControl();
+		// Switching tabs doesn't end the listening: only the button (or leaving the app) does
 		if (!BuildConfig.AUTO) return;
 		FermataWebView v = getWebView();
 		if (v == null) return;

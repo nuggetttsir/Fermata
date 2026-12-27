@@ -45,7 +45,10 @@ public class FermataJsInterface {
 				Log.e("JavaScript error: ", data);
 				break;
 			case JS_VOICE_CONTROL:
-				getWebView().voiceControl();
+				getWebView().post(() -> {
+					var a = me.aap.fermata.ui.activity.MainActivityDelegate.get(getWebView().getContext());
+					if (!a.stopVoiceControl()) getWebView().voiceControl();
+				});
 				break;
 			case JS_DICTATE:
 				getWebView().dictate();

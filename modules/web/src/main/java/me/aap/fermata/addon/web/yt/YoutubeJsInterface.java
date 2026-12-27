@@ -62,7 +62,10 @@ public class YoutubeJsInterface extends FermataJsInterface {
 				break;
 			case JS_VOICE:
 				Log.d("Voice requested");
-				getYoutubeWebView().listenAndPlay();
+				getYoutubeWebView().post(() -> {
+					var a = me.aap.fermata.ui.activity.MainActivityDelegate.get(getYoutubeWebView().getContext());
+					if (!a.stopVoiceControl()) getYoutubeWebView().listenAndPlay();
+				});
 				break;
 			case JS_VIDEO_QUALITIES:
 				Log.d("Video qualities: ", data);
