@@ -1,0 +1,394 @@
+diff --git a/fermata/src/main/java/me/aap/fermata/ai/AiProvider.java b/fermata/src/main/java/me/aap/fermata/ai/AiProvider.java
+index accc7a2..aca0781 100644
+--- a/fermata/src/main/java/me/aap/fermata/ai/AiProvider.java
++++ b/fermata/src/main/java/me/aap/fermata/ai/AiProvider.java
+@@ -20,6 +20,11 @@ public interface AiProvider extends NluEngine {
+ 	/** True when the provider is configured and may be tried right now. */
+ 	boolean isAvailable();
+ 
++	/** How long to wait for an answer before falling back to the offline engine. */
++	default long timeoutMillis() {
++		return 12_000L;
++	}
++
+ 	/**
+ 	 * @param utterance what the user said or typed
+ 	 * @param history   recent conversation turns (alternating user/assistant), may be empty
+diff --git a/fermata/src/main/java/me/aap/fermata/ai/AssistantManager.java b/fermata/src/main/java/me/aap/fermata/ai/AssistantManager.java
+index 75f32dd..a1f296f 100644
+--- a/fermata/src/main/java/me/aap/fermata/ai/AssistantManager.java
++++ b/fermata/src/main/java/me/aap/fermata/ai/AssistantManager.java
+@@ -132,6 +132,11 @@ public class AssistantManager implements AssistantPrefs {
+ 			public void onProviderChanged(@NonNull String name) {
+ 				broadcast(l -> l.onProviderChanged(name));
+ 			}
++
++			@Override
++			public void onProviderError(@NonNull String message) {
++				postMessage(false, "Cloud AI error: " + message, true);
++			}
+ 		});
+ 		configureCloudProvider();
+ 		this.speech = new SpeechRecognitionManager(new SpeechRecognitionManager.Owner() {
+@@ -394,11 +399,9 @@ public class AssistantManager implements AssistantPrefs {
+ 	}
+ 
+ 	public void configureCloudProvider() {
+-		if (store.getBooleanPref(CLOUD_ENABLED) && !store.getStringPref(CLOUD_KEY).isBlank()) {
+-			providers.setCloudProvider(new OpenAiCompatProvider(new OpenAiCompatProvider.NetworkConfig(store)));
+-		} else {
+-			providers.setCloudProvider(null);
+-		}
++		// Always installed: isAvailable() reads the current settings on every request, so
++		// changes made on the settings page apply without restarting the app
++		providers.setCloudProvider(new OpenAiCompatProvider(new OpenAiCompatProvider.NetworkConfig(store)));
+ 	}
+ 
+ 	public void destroy() {
+diff --git a/fermata/src/main/java/me/aap/fermata/ai/AssistantSettings.java b/fermata/src/main/java/me/aap/fermata/ai/AssistantSettings.java
+index 78e04a8..886e6d6 100644
+--- a/fermata/src/main/java/me/aap/fermata/ai/AssistantSettings.java
++++ b/fermata/src/main/java/me/aap/fermata/ai/AssistantSettings.java
+@@ -158,6 +158,7 @@ public final class AssistantSettings implements AssistantPrefs {
+ 				.setTitle(R.string.assistant_settings)
+ 				.setView(sv)
+ 				.setPositiveButton(android.R.string.ok, (d, w) -> {
++					box.clearFocus(); // fields are saved when they lose focus
+ 					if (ad instanceof me.aap.fermata.ui.activity.MainActivityDelegate a) {
+ 						AssistantManager.obtain(a).configureCloudProvider();
+ 					}
+diff --git a/fermata/src/main/java/me/aap/fermata/ai/FermataControllers.java b/fermata/src/main/java/me/aap/fermata/ai/FermataControllers.java
+index 1a9771a..8c8829b 100644
+--- a/fermata/src/main/java/me/aap/fermata/ai/FermataControllers.java
++++ b/fermata/src/main/java/me/aap/fermata/ai/FermataControllers.java
+@@ -458,7 +458,20 @@ public class FermataControllers implements AssistantControls {
+ 		@Override
+ 		public boolean showSection(@NonNull String section) {
+ 			int id;
+-			switch (section) {
++			// The cloud AI may answer "YouTube" or "youtube tab"
++			String name = section.toLowerCase(java.util.Locale.ROOT)
++					.replaceAll(" (tab|section|page)$", "").replace(" ", "");
++			switch (name) {
++				case "youtube":
++					id = R.id.youtube_fragment;
++					if (!AddonManager.get().hasAddon(id)) return false;
++					break;
++				case "web":
++				case "browser":
++				case "webbrowser":
++					id = R.id.web_browser_fragment;
++					if (!AddonManager.get().hasAddon(id)) return false;
++					break;
+ 				case "folders":
+ 					id = R.id.folders_fragment;
+ 					break;
+diff --git a/fermata/src/main/java/me/aap/fermata/ai/OpenAiCompatProvider.java b/fermata/src/main/java/me/aap/fermata/ai/OpenAiCompatProvider.java
+index 9d6f934..a071d97 100644
+--- a/fermata/src/main/java/me/aap/fermata/ai/OpenAiCompatProvider.java
++++ b/fermata/src/main/java/me/aap/fermata/ai/OpenAiCompatProvider.java
+@@ -9,10 +9,16 @@ import static me.aap.utils.async.Completed.failed;
+ import org.json.JSONArray;
+ import org.json.JSONObject;
+ 
++import java.io.IOException;
++import java.nio.ByteBuffer;
++import java.security.NoSuchAlgorithmException;
+ import java.util.HashMap;
+ import java.util.List;
+ import java.util.Map;
+-import java.util.concurrent.TimeUnit;
++
++import javax.net.ssl.SSLContext;
++import javax.net.ssl.SSLEngine;
++import javax.net.ssl.SSLParameters;
+ 
+ import androidx.annotation.NonNull;
+ 
+@@ -67,7 +73,15 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
+ 					"\"volume\": \"...\", \"ordinal\": \"...\", \"subject\": \"...\", \"fav_action\": \"...\"," +
+ 					"\"eq_target\": \"...\", \"eq_delta\": \"...\", \"memory_action\": \"...\"}, " +
+ 					"\"reply\": \"short friendly spoken answer\"}. " +
+-					"Use UNKNOWN if the utterance is not about media control. Never invent media titles.";
++					"Use CHAT for general questions and conversation that are not media commands, and " +
++					"answer them in reply (max 2 sentences). Use UNKNOWN only if you cannot tell " +
++					"what the user means. Never invent media titles.";
++
++	private static final String GEMINI_URL =
++			"https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
++	private static final String GEMINI_MODEL = "gemini-3.5-flash-lite";
++	/** Thinking models spend part of this budget before writing any answer. */
++	private static final int MAX_TOKENS = 2048;
+ 
+ 	private final Config cfg;
+ 
+@@ -78,7 +92,41 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
+ 	@Override
+ 	@NonNull
+ 	public String getName() {
+-		return "Cloud (" + cfg.getStringPref(CLOUD_MODEL) + ")";
++		String url = endpoint(cfg.getStringPref(CLOUD_URL));
++		return "Cloud (" + model(url, cfg.getStringPref(CLOUD_MODEL)) + ")";
++	}
++
++	@Override
++	public long timeoutMillis() {
++		// One second more than the HTTP timeout, so that the HTTP error is reported first
++		return (Math.max(2, cfg.getIntPref(CLOUD_TIMEOUT)) + 1) * 1000L;
++	}
++
++	/** Completes a server or base address to the full chat-completions endpoint. */
++	@NonNull
++	static String endpoint(@NonNull String url) {
++		String u = url.trim();
++		while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
++		if (u.isEmpty()) return u;
++		if (!u.contains("://")) u = "https://" + u;
++		// Google has a single OpenAI-compatible endpoint, whatever path was typed
++		if (u.matches("(?i)https?://generativelanguage\\.googleapis\\.com(:443)?(/.*)?")) {
++			return GEMINI_URL;
++		}
++		if (u.endsWith("/chat/completions")) return u;
++		if (u.endsWith("/v1") || u.endsWith("/openai")) return u + "/chat/completions";
++		boolean hostOnly = u.indexOf('/', u.indexOf("://") + 3) < 0;
++		return hostOnly ? u + "/v1/chat/completions" : u;
++	}
++
++	/** For Google: replaces values that can't be a Gemini model, such as "v1beta". */
++	@NonNull
++	static String model(@NonNull String endpoint, @NonNull String model) {
++		String m = model.trim();
++		if (!GEMINI_URL.equals(endpoint)) return m;
++		if (m.startsWith("models/")) m = m.substring("models/".length());
++		boolean invalid = m.isEmpty() || m.matches("v[0-9]+(alpha|beta)?") || m.startsWith("gpt-");
++		return invalid ? GEMINI_MODEL : m;
+ 	}
+ 
+ 	@Override
+@@ -91,7 +139,8 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
+ 																								@NonNull List<ConversationManager.Turn> history) {
+ 		if (!isAvailable()) return failed(new IllegalStateException("Cloud provider is not configured"));
+ 		String key = cfg.getStringPref(CLOUD_KEY).trim();
+-		String model = cfg.getStringPref(CLOUD_MODEL).trim();
++		String url = endpoint(cfg.getStringPref(CLOUD_URL));
++		String model = model(url, cfg.getStringPref(CLOUD_MODEL));
+ 		int timeout = Math.max(2, cfg.getIntPref(CLOUD_TIMEOUT));
+ 
+ 		try {
+@@ -107,11 +156,11 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
+ 			JSONObject body = new JSONObject();
+ 			body.put("model", model);
+ 			body.put("temperature", 0.2);
+-			body.put("max_tokens", 300);
++			body.put("max_tokens", MAX_TOKENS);
+ 			body.put("messages", msgs);
+ 
+ 			String json = body.toString();
+-			return cfg.postJson(cfg.getStringPref(CLOUD_URL), json, timeout).map(resp -> parse(utterance, resp));
++			return cfg.postJson(url, json, timeout).map(resp -> parse(utterance, resp));
+ 		} catch (Exception e) {
+ 			return failed(e);
+ 		}
+@@ -178,7 +227,8 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
+ 																		 @NonNull List<ConversationManager.Turn> history) {
+ 		if (!isAvailable()) return failed(new IllegalStateException("Cloud provider is not configured"));
+ 		String key = cfg.getStringPref(CLOUD_KEY).trim();
+-		String model = cfg.getStringPref(CLOUD_MODEL).trim();
++		String url = endpoint(cfg.getStringPref(CLOUD_URL));
++		String model = model(url, cfg.getStringPref(CLOUD_MODEL));
+ 		int timeout = Math.max(2, cfg.getIntPref(CLOUD_TIMEOUT));
+ 		try {
+ 			JSONArray msgs = new JSONArray();
+@@ -194,9 +244,9 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
+ 			JSONObject body = new JSONObject();
+ 			body.put("model", model);
+ 			body.put("temperature", 0.5);
+-			body.put("max_tokens", 150);
++			body.put("max_tokens", MAX_TOKENS);
+ 			body.put("messages", msgs);
+-			return cfg.postJson(cfg.getStringPref(CLOUD_URL), body.toString(), timeout)
++			return cfg.postJson(url, body.toString(), timeout)
+ 					.map(resp -> {
+ 						JSONObject root = new JSONObject(resp);
+ 						return root.getJSONArray("choices").getJSONObject(0)
+@@ -247,7 +297,8 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
+ 			HttpConnection.connect(o -> {
+ 				o.url(url);
+ 				o.method = HttpMethod.POST;
+-				o.responseTimeout = (int) TimeUnit.SECONDS.toMillis(timeoutSec);
++				o.responseTimeout = timeoutSec; // HttpConnection counts in seconds
++				o.sslEngine = NetworkConfig::verifyingSslEngine;
+ 				o.builder = b -> {
+ 					b.addHeader(HttpHeader.ACCEPT);
+ 					b.addHeader(HttpHeader.CONTENT_TYPE, "application/json");
+@@ -259,11 +310,16 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
+ 					p.completeExceptionally(err);
+ 					return failed(err);
+ 				}
+-				if (resp.getStatusCode() != HttpStatusCode.OK) {
+-					err = new java.io.IOException("Provider request failed: HTTP " +
+-							resp.getStatusCode() + " " + resp.getReason());
+-					p.completeExceptionally(err);
+-					return failed(err);
++				int status = resp.getStatusCode();
++				if (status != HttpStatusCode.OK) {
++					// Read the body: it says what is wrong and keeps the connection usable
++					return resp.getPayload((bb, perr) -> {
++						String detail = (perr == null) ? errorDetail(text(bb)) : "";
++						IOException ex = new IOException("HTTP " + status +
++								(detail.isEmpty() ? "" : ": " + detail));
++						p.completeExceptionally(ex);
++						return completedVoid();
++					});
+ 				}
+ 				return resp.getPayload((bb, perr) -> {
+ 					if (perr != null) {
+@@ -271,8 +327,7 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
+ 						return failed(perr);
+ 					}
+ 					try {
+-						bb = IoUtils.getFrom(bb);
+-						p.complete(new String(bb.array(), bb.arrayOffset(), bb.remaining(), UTF_8));
++						p.complete(text(bb));
+ 					} catch (Exception e) {
+ 						p.completeExceptionally(e);
+ 						return failed(e);
+@@ -283,5 +338,38 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
+ 
+ 			return p.main();
+ 		}
++
++		private static String text(ByteBuffer bb) {
++			if (!bb.hasRemaining()) return "";
++			bb = IoUtils.getFrom(bb);
++			return new String(bb.array(), bb.arrayOffset(), bb.remaining(), UTF_8);
++		}
++
++		/** The shared HTTP client accepts any certificate - not acceptable for an API key. */
++		private static SSLEngine verifyingSslEngine(String host, int port) {
++			try {
++				SSLEngine engine = SSLContext.getDefault().createSSLEngine(host, port);
++				engine.setUseClientMode(true);
++				SSLParameters params = engine.getSSLParameters();
++				params.setEndpointIdentificationAlgorithm("HTTPS");
++				engine.setSSLParameters(params);
++				return engine;
++			} catch (NoSuchAlgorithmException ex) {
++				throw new IllegalStateException(ex);
++			}
++		}
++	}
++
++	/** The message of an error response: {"error":{"message":..}}, possibly inside an array. */
++	@NonNull
++	static String errorDetail(@NonNull String body) {
++		try {
++			String s = body.trim();
++			JSONObject o = s.startsWith("[") ? new JSONArray(s).getJSONObject(0) : new JSONObject(s);
++			String m = o.getJSONObject("error").getString("message");
++			return (m.length() > 200) ? m.substring(0, 200) + "..." : m;
++		} catch (Exception e) {
++			return "";
++		}
+ 	}
+ }
+diff --git a/fermata/src/main/java/me/aap/fermata/ai/ProviderManager.java b/fermata/src/main/java/me/aap/fermata/ai/ProviderManager.java
+index e2147a7..7dda39e 100644
+--- a/fermata/src/main/java/me/aap/fermata/ai/ProviderManager.java
++++ b/fermata/src/main/java/me/aap/fermata/ai/ProviderManager.java
+@@ -26,6 +26,10 @@ public class ProviderManager implements NluEngine {
+ 	/** Observes provider switches - surfaced in the UI so failures are never silent. */
+ 	public interface Listener {
+ 		void onProviderChanged(@NonNull String name);
++
++		/** The cloud provider failed and the offline engine took over. */
++		default void onProviderError(@NonNull String message) {
++		}
+ 	}
+ 
+ 	public ProviderManager(@NonNull Listener listener) {
+@@ -64,7 +68,7 @@ public class ProviderManager implements NluEngine {
+ 		AiProvider p = cloud.get();
+ 		if ((p != null) && p.isAvailable()) {
+ 			return p.understand(utterance, history)
+-					.timeout(12_000L)
++					.timeout(p.timeoutMillis())
+ 					.then(
+ 							r -> {
+ 								if ((r.intent == NluResult.Intent.UNKNOWN) && !r.offline) {
+@@ -80,6 +84,10 @@ public class ProviderManager implements NluEngine {
+ 							e -> {
+ 								// Cloud failed or timed out: fall back to the offline engine
+ 								Log.w("Cloud NLU failed, falling back to offline: ", e);
++								String msg = e.getMessage();
++								listener.onProviderError((e instanceof java.util.concurrent.TimeoutException) ?
++										"the request timed out" :
++										(msg != null) ? msg : e.getClass().getSimpleName());
+ 								lastUsed = offline.getName();
+ 								listener.onProviderChanged(offline.getName());
+ 								return offline.understand(utterance, history);
+diff --git a/fermata/src/main/java/me/aap/fermata/ai/RuleBasedNlu.java b/fermata/src/main/java/me/aap/fermata/ai/RuleBasedNlu.java
+index 4498659..397fd55 100644
+--- a/fermata/src/main/java/me/aap/fermata/ai/RuleBasedNlu.java
++++ b/fermata/src/main/java/me/aap/fermata/ai/RuleBasedNlu.java
+@@ -58,6 +58,7 @@ public class RuleBasedNlu implements NluEngine {
+ 	private static final Pattern P_FORGET = Pattern.compile("^(?:forget(?: about)?|remove) (?<subject>.+)$");
+ 	private static final Pattern P_IPTV_ON = Pattern.compile("\\b(?:what'?s on|what is on|what'?s playing on|tv program|program information|epg)\\b");
+ 	private static final Pattern P_OPEN_SECTION = Pattern.compile("^(?:open|show|go to|switch to)(?: the)? (?<section>folders?|favorites?|playlists?|tv(?: channels?)?|iptv|history|settings|equalizer|assistant)(?: .*)?$");
++	private static final Pattern P_OPEN_WEB = Pattern.compile("^(?:open|show|go to|go on|switch to)(?: the| my)? (?<section>you ?tube|(?:web )?browser)(?: tab| section| page)?$");
+ 	private static final Pattern P_HISTORY = Pattern.compile("\\b(?:playback history|what did i (?:listen|play)|recently played|show(?: me)? (?:my )?history)\\b");
+ 	private static final Pattern P_ORDINAL_WORD = Pattern.compile("\\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\\b");
+ 
+@@ -114,6 +115,11 @@ public class RuleBasedNlu implements NluEngine {
+ 
+ 		// Sections ("open playlists", "show tv channels") - before the media actions, because
+ 		// "open" is both a section and a search verb
++		Matcher wm = P_OPEN_WEB.matcher(input);
++		if (wm.matches()) {
++			String web = wm.group("section").endsWith("browser") ? "web" : "youtube";
++			return res(NluResult.Intent.OPEN_SECTION, original, Map.of(NluResult.SLOT_SECTION, web));
++		}
+ 		Matcher om = P_OPEN_SECTION.matcher(input);
+ 		if (om.matches()) {
+ 			Map<String, String> slots = new HashMap<>(2);
+diff --git a/fermata/src/test/java/me/aap/fermata/ai/OpenAiProviderParseTest.java b/fermata/src/test/java/me/aap/fermata/ai/OpenAiProviderParseTest.java
+index 0da2667..c637a57 100644
+--- a/fermata/src/test/java/me/aap/fermata/ai/OpenAiProviderParseTest.java
++++ b/fermata/src/test/java/me/aap/fermata/ai/OpenAiProviderParseTest.java
+@@ -119,4 +119,20 @@ public class OpenAiProviderParseTest {
+ 					OpenAiCompatProvider.SYSTEM_PROMPT.contains(i.name()));
+ 		}
+ 	}
++
++	@Test
++	public void completesGeminiSettings() {
++		String url = OpenAiCompatProvider.endpoint("https://generativelanguage.googleapis.com");
++		assertEquals("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", url);
++		assertEquals("gemini-3.5-flash-lite", OpenAiCompatProvider.model(url, "v1beta"));
++		assertEquals("gemini-3.8-flash", OpenAiCompatProvider.model(url, "models/gemini-3.8-flash"));
++	}
++
++	@Test
++	public void completesOtherAddresses() {
++		String full = "https://api.openai.com/v1/chat/completions";
++		assertEquals(full, OpenAiCompatProvider.endpoint(full));
++		assertEquals(full, OpenAiCompatProvider.endpoint("https://api.openai.com/v1/"));
++		assertEquals(full, OpenAiCompatProvider.endpoint("api.openai.com"));
++	}
+ }
+diff --git a/fermata/src/test/java/me/aap/fermata/ai/RuleBasedNluTest.java b/fermata/src/test/java/me/aap/fermata/ai/RuleBasedNluTest.java
+index 0db9ca5..1174df5 100644
+--- a/fermata/src/test/java/me/aap/fermata/ai/RuleBasedNluTest.java
++++ b/fermata/src/test/java/me/aap/fermata/ai/RuleBasedNluTest.java
+@@ -188,4 +188,11 @@ public class RuleBasedNluTest {
+ 		assertEquals(-1, RuleBasedNlu.toNumber("banana"));
+ 	}
+ 
++	@Test
++	public void opensYoutubeTab() throws Exception {
++		NluResult r = nlu("go on the YouTube tab");
++		assertEquals(NluResult.Intent.OPEN_SECTION, r.intent);
++		assertEquals("youtube", r.slot(NluResult.SLOT_SECTION));
++	}
++
+ }
