@@ -891,6 +891,52 @@ public class MainActivityDelegate extends ActivityDelegate
                 }
         }
 
+        @Override
+        public void startAiAssistant() {
+            stopVoiceControl();
+            closeGrid();
+            me.aap.fermata.ai.AssistantManager.obtain(this).toggleTalk();
+        }
+
+        public void pauseWakeWord() {
+            wakeWordListener.stop();
+        }
+
+        public void resumeWakeWord() {
+            wakeWordListener.tryStart();
+        }
+
+        /** Opens the numbered grid: "grid" or "numbers". */
+        public void openScreenGrid(String what) {
+            wakeWordListener.stop();
+            openGrid(java.util.Collections.singletonList(what), getPrefs().getVoiceControlLang(this));
+        }
+
+        /** Scrolls with a swipe in the middle of the screen: "up", "down", "left" or "right". */
+        public boolean swipeScreen(String dir) {
+            if (!(getAppActivity().getWindow().getDecorView() instanceof ViewGroup root)) return false;
+            float w = root.getWidth(), h = root.getHeight();
+            // The finger moves opposite to the direction you want to see
+            int dx = dir.equals("left") ? 1 : dir.equals("right") ? -1 : 0;
+            int dy = dir.equals("up") ? 1 : dir.equals("down") ? -1 : 0;
+            float x = w / 2 - dx * w * 0.25f, y = h / 2 - dy * h * 0.25f;
+            long down = android.os.SystemClock.uptimeMillis();
+            for (int i = 0; i <= 11; i++) {
+                int action = (i == 0) ? android.view.MotionEvent.ACTION_DOWN :
+                        (i == 11) ? android.view.MotionEvent.ACTION_UP : android.view.MotionEvent.ACTION_MOVE;
+                float f = Math.min(i, 10) / 10f;
+                float px = x + dx * w * 0.5f * f, py = y + dy * h * 0.5f * f;
+                getHandler().postDelayed(() -> {
+                    var e = android.view.MotionEvent.obtain(down, android.os.SystemClock.uptimeMillis(),
+                            action, px, py, 0);
+                    e.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+                    root.dispatchTouchEvent(e);
+                    e.recycle();
+                }, 30L * i);
+            }
+            return true;
+        }
+
         public void startVoiceAssistant() {
                 // The voice control that keeps on listening stops when the control that started it is used
                 // again: what was paused for the listening goes on again, and nothing starts over

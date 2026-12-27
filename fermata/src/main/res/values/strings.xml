@@ -94,6 +94,7 @@
     <string name="action_vol_down">Volume down</string>
     <string name="action_vol_mute_unmute">Mute/Unmute</string>
     <string name="action_activate_voice_ctrl">Activate voice control</string>
+    <string name="action_activate_ai_assistant">Talk to AI assistant</string>
     <string name="action_menu">Menu</string>
     <string name="action_cp_menu">Control panel menu</string>
     <string name="action_back_or_exit">Back or exit</string>

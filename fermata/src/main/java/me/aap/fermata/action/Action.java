@@ -59,6 +59,9 @@ public enum Action {
 	BACK_OR_EXIT(R.string.action_back_or_exit, a(ActivityDelegate::onBackPressed)),
 	EXIT(R.string.action_exit, a(ActivityDelegate::finish)),
 	NONE(R.string.action_none, m(cb -> {})),
+	// New actions go last: the key bindings are saved by position
+	ACTIVATE_AI_ASSISTANT(R.string.action_activate_ai_assistant,
+			m(cb -> cb.getAssistant().startAiAssistant())),
 	;
 
 	private static final List<Action> all = unmodifiableList(asList(values()));

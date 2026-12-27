@@ -68,11 +68,15 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 					"Understand the user's utterance and reply with STRICT JSON only, no markdown: " +
 					"{\"intent\": one of [PLAY,PAUSE,RESUME,STOP,NEXT,PREVIOUS,SEEK,SEEK_TO,SPEED,SEARCH," +
 					"OPEN_SECTION,RESUME_LAST,VOLUME,EQUALIZER,FAVORITES,IPTV_PROGRAMS,RECOMMEND,HISTORY," +
-					"MEMORY_MANAGE,APP_INFO,CONFIRM,DENY,HELP,CHAT,UNKNOWN], \"slots\": {\"query\": \"...\"," +
+					"MEMORY_MANAGE,APP_INFO,CONFIRM,DENY,HELP,SCREEN,CHAT,UNKNOWN], \"slots\": {\"query\": \"...\"," +
 					"\"kind\": \"...\", \"section\": \"...\", \"seconds\": \"...\", \"speed\": \"...\"," +
 					"\"volume\": \"...\", \"ordinal\": \"...\", \"subject\": \"...\", \"fav_action\": \"...\"," +
-					"\"eq_target\": \"...\", \"eq_delta\": \"...\", \"memory_action\": \"...\"}, " +
+					"\"eq_target\": \"...\", \"eq_delta\": \"...\", \"memory_action\": \"...\", \"command\": \"...\"}, " +
 					"\"reply\": \"short friendly spoken answer\"}. " +
+					"Use SCREEN to control what is shown, with slot command being one of: scroll up, " +
+					"scroll down, go back, show numbers, open menu, open youtube tab, open browser tab, " +
+					"click <name>, full screen, exit full screen, search for <words>, " +
+					"play the first video. " +
 					"Use CHAT for general questions and conversation that are not media commands, and " +
 					"answer them in reply (max 2 sentences). Use UNKNOWN only if you cannot tell " +
 					"what the user means. Never invent media titles.";

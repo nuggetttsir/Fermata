@@ -126,9 +126,12 @@ public enum Key {
 	/** A key that isn't used for typing and is set to activate voice control. */
 	public boolean isVoiceButton() {
 		if (!isMedia() && (this != HEADSETHOOK) && (this != SEARCH)) return false;
-		return (getClickAction() == Action.ACTIVATE_VOICE_CTRL) ||
-				(getDblClickAction() == Action.ACTIVATE_VOICE_CTRL) ||
-				(getLongClickAction() == Action.ACTIVATE_VOICE_CTRL);
+		return isVoice(getClickAction()) || isVoice(getDblClickAction()) ||
+				isVoice(getLongClickAction());
+	}
+
+	private static boolean isVoice(Action a) {
+		return (a == Action.ACTIVATE_VOICE_CTRL) || (a == Action.ACTIVATE_AI_ASSISTANT);
 	}
 
 	public int getCode() {

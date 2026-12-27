@@ -11,6 +11,9 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import me.aap.fermata.ai.voice.SpeechRecognitionManager;
+import me.aap.utils.async.Promise;
+import me.aap.fermata.ui.fragment.MainActivityFragment;
+import me.aap.fermata.R;
 import me.aap.fermata.ai.voice.TtsManager;
 import me.aap.fermata.media.lib.MediaLib;
 import me.aap.fermata.media.service.MediaSessionCallback;
@@ -149,6 +152,11 @@ public class AssistantManager implements AssistantPrefs {
 			@Override
 			@NonNull
 			public FutureSupplier<int[]> requestMicPermission() {
+				// The car screen can't show the permission request
+				if (delegate.isCarActivityNotMirror()) {
+					return me.aap.utils.async.Completed.completed(
+							new int[]{android.content.pm.PackageManager.PERMISSION_GRANTED});
+				}
 				return delegate.getAppActivity().checkPermissions(
 						android.Manifest.permission.RECORD_AUDIO);
 			}
@@ -290,11 +298,198 @@ public class AssistantManager implements AssistantPrefs {
 		memory.addHistory("ask", text);
 		setState(State.PROCESSING);
 
-		ConversationManager.Resolution res = conversation.resolve(text);
-		if (res.isDirect()) {
-			return execute(res.direct, voice);
+		// An answer to a pending question is taken as a whole
+		List<String> parts = (conversation.getPending() == null) ?
+				ScreenCommands.split(text) : java.util.Collections.singletonList(text);
+		if (parts.isEmpty()) parts = java.util.Collections.singletonList(text);
+		return runParts(parts, 0, voice);
+	}
+
+	// ------------------------------------------------------------------ several commands
+
+	private boolean abortChain;
+
+	private FutureSupplier<String> runParts(List<String> parts, int i, boolean voice) {
+		String part = parts.get(i);
+		int next = i + 1;
+		boolean onPage = (activeWebPage() != null) && ScreenCommands.isWebCommand(part);
+		// Commands of a web page go to it together: it waits for each one to take effect
+		if (onPage) {
+			StringBuilder sb = new StringBuilder(part);
+			while ((next < parts.size()) && ScreenCommands.isWebCommand(parts.get(next))) {
+				sb.append(" and then ").append(parts.get(next++));
+			}
+			part = sb.toString();
 		}
-		return understand(res.utterance, voice);
+
+		abortChain = false;
+		FutureSupplier<String> step = runLocal(part, voice);
+		if (step == null) {
+			ConversationManager.Resolution res = conversation.resolve(part);
+			step = res.isDirect() ? execute(res.direct, voice) : understand(res.utterance, voice);
+		}
+		if (next >= parts.size()) return step;
+
+		int n = next;
+		long delay = onPage ? 4000 : 1000;
+		Promise<String> p = new Promise<>();
+		step.onCompletion((r, err) -> {
+			if ((err != null) || abortChain) {
+				p.complete(r);
+				return;
+			}
+			delegate.getHandler().postDelayed(() -> runParts(parts, n, voice).onCompletion((r2, err2) -> {
+				if (err2 != null) p.completeExceptionally(err2);
+				else p.complete(r2);
+			}), delay);
+		});
+		return p;
+	}
+
+	/** Runs a command that controls the screen, or returns null if it's not one. */
+	@Nullable
+	private FutureSupplier<String> runLocal(String part, boolean voice) {
+		MainActivityFragment web = activeWebPage();
+		String grid = ScreenCommands.grid(part);
+
+		// The pages number their links by themselves
+		if ((grid != null) && ((web == null) || grid.equals("grid"))) {
+			abortChain = true; // the grid takes the microphone
+			delegate.openScreenGrid(grid);
+			return note("Say a number, or \"hide\" to close.");
+		}
+
+		String section = ScreenCommands.section(part);
+		if (section != null) {
+			if (controllers.app().showSection(section)) return reply("Opened " + section + ".", voice, false);
+			abortChain = true;
+			return reply("The " + section + " section is not available right now.", voice, true);
+		}
+
+		if ((web != null) && ScreenCommands.isWebCommand(part)) {
+			deliver(ScreenCommands.clean(part), 0);
+			return note("On the page: " + part);
+		}
+
+		String dir = ScreenCommands.scroll(part);
+		if (dir != null) {
+			return delegate.swipeScreen(dir) ? note("Scrolled " + dir + ".") :
+					reply("I can't scroll this screen.", voice, true);
+		}
+		if (ScreenCommands.isBack(part)) {
+			delegate.onBackPressed();
+			return note("Went back.");
+		}
+		if (ScreenCommands.isMenu(part)) {
+			delegate.getNavBarMediator().showMenu(delegate);
+			return note("Opened the menu.");
+		}
+		return null;
+	}
+
+	/** An answer that is shown but not spoken, so that it doesn't talk over what was asked for. */
+	private FutureSupplier<String> note(String text) {
+		conversation.addAssistantTurn(text);
+		postMessage(false, text, false);
+		setState(State.IDLE);
+		return me.aap.utils.async.Completed.completed(text);
+	}
+
+	@Nullable
+	private MainActivityFragment activeWebPage() {
+		MainActivityFragment f = delegate.getActiveMainActivityFragment();
+		if (f == null) return null;
+		int id = f.getFragmentId();
+		return ((id == R.id.youtube_fragment) || (id == R.id.web_browser_fragment)) ? f : null;
+	}
+
+	/** Waits until the page is ready, then gives it the command. */
+	private void deliver(String command, int attempt) {
+		MainActivityFragment f = activeWebPage();
+		if ((f != null) && f.runVoiceText(command)) return;
+		if (attempt >= 80) {
+			Log.e("Failed to give the command to the web page: ", command);
+			return;
+		}
+		delegate.getHandler().postDelayed(() -> deliver(command, attempt + 1), 100);
+	}
+
+	// ------------------------------------------------------------------ talk (key binding)
+
+	private int talkSession;
+	private int talkCount;
+	private boolean resumeMedia;
+	private boolean resumeWeb;
+
+	/**
+	 * Starts a spoken conversation from any screen, or ends the one that is going on. It keeps
+	 * listening until "stop listening" is said, nothing is heard or something starts playing.
+	 */
+	public void toggleTalk() {
+		if (talkSession != 0) {
+			speech.cancel();
+			tts.stop();
+			endTalk();
+			return;
+		}
+		if (!isEnabled()) {
+			controllers.app().showTransient("The AI assistant is disabled in the settings.");
+			return;
+		}
+		if (state == State.LISTENING) speech.cancel();
+		talkSession = ++talkCount;
+		delegate.pauseWakeWord();
+		MediaSessionCallback cb = delegate.getMediaSessionCallback();
+		resumeMedia = cb.isPlaying();
+		resumeWeb = false;
+		if (resumeMedia) cb.onPause();
+		else if (cb.isWebAudioActive()) resumeWeb = cb.pauseWebAudio();
+		listenTurn(talkSession);
+	}
+
+	private void listenTurn(int session) {
+		setState(State.LISTENING);
+		controllers.app().showTransient("Listening\u2026 say \"stop listening\" to finish");
+		speech.listen().main().onCompletion((r, err) -> {
+			if (session != talkSession) return;
+			if ((err != null) || (r == null) || r.cancelled || r.noSpeech || r.text.isEmpty() ||
+					((conversation.getPending() == null) && ScreenCommands.isEndOfTalk(r.text))) {
+				if ((r != null) && (r.error != null)) controllers.app().showTransient(r.error);
+				endTalk();
+				return;
+			}
+
+			String said = ScreenCommands.clean(r.text);
+			if (said.matches("(?:pause|stop)\\b.*")) resumeMedia = resumeWeb = false;
+			// Don't restart the old video over a page that has been asked to change
+			if (ScreenCommands.isWebCommand(said) || (ScreenCommands.section(said) != null)) resumeWeb = false;
+			controllers.app().showTransient(r.text);
+
+			processText(r.text, true).main().onCompletion((answer, fail) -> {
+				if (session != talkSession) return;
+				if ((answer != null) && !answer.isEmpty()) controllers.app().showTransient(answer);
+				MediaSessionCallback cb = delegate.getMediaSessionCallback();
+				// With something playing the microphone would hear it, and the grid has its own
+				if (resumeMedia || resumeWeb || cb.isPlaying() || cb.isWebAudioActive() ||
+						(ScreenCommands.grid(said) != null)) {
+					endTalk();
+				} else {
+					listenTurn(session);
+				}
+			});
+		});
+	}
+
+	private void endTalk() {
+		talkSession = 0;
+		setState(State.IDLE);
+		if (resumeMedia && !delegate.getMediaSessionCallback().isPlaying()) {
+			delegate.getMediaSessionCallback().onPlay();
+		} else if (resumeWeb && (activeWebPage() != null)) {
+			deliver("play", 0);
+		}
+		resumeMedia = resumeWeb = false;
+		delegate.resumeWakeWord();
 	}
 
 	private FutureSupplier<String> understand(String utterance, boolean voice) {
@@ -306,6 +501,17 @@ public class AssistantManager implements AssistantPrefs {
 	}
 
 	private FutureSupplier<String> execute(NluResult nlu, boolean voice) {
+		if (nlu.intent == NluResult.Intent.SCREEN) {
+			String command = nlu.slot("command");
+			Promise<String> p = new Promise<>();
+			// The answer of the cloud arrives on a network thread, the screen is changed on the main one
+			delegate.getHandler().post(() -> {
+				FutureSupplier<String> done = (command == null) ? null : runLocal(command, voice);
+				if (done == null) done = reply("I can't do that on this screen.", voice, true);
+				done.onCompletion((r, err) -> p.complete(r));
+			});
+			return p;
+		}
 		return executor.execute(nlu).then(outcome -> {
 			String spoken = outcome.spoken;
 			if (!outcome.success) memory.addHistory("failed", nlu.intent.name());

@@ -41,6 +41,7 @@ public class NluResult {
 		CONFIRM,         // yes / do it - answers a pending question
 		DENY,            // no / cancel
 		HELP,
+		SCREEN,          // slots: command - scroll, click, go back and so on
 		CHAT,            // free-form question, goes to the cloud provider (or is politely declined offline)
 		UNKNOWN;
 
