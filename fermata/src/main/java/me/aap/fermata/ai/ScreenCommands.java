@@ -34,7 +34,16 @@ final class ScreenCommands {
 			"^(?:(?:show|open)(?: me)?(?: the)? )?(grid|numbers|tags)$");
 	private static final Pattern SCROLL = Pattern.compile(
 			"^(?:scroll|swipe|page|move)(?: the (?:screen|page|list))? (up|down|left|right)" +
-					"(?: a (?:bit|little)| some| more)?$");
+					"$");
+	/** How often: "a few times", "3 times", "twice". */
+	private static final Pattern TIMES = Pattern.compile(" (?:(?:a )?(few|couple(?: of)?|several)" +
+			"(?: more)? times|(\\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)" +
+			"(?: more)? times|(once|twice|thrice))\\b");
+	/** Words that don't change what a scroll does. */
+	private static final Pattern EXTRA = Pattern.compile(
+			" (?:a (?:bit|little)(?: more)?|some(?: more)?|more|again|for me)\\b");
+	private static final List<String> NUMBERS = java.util.Arrays.asList("one", "two", "three",
+			"four", "five", "six", "seven", "eight", "nine", "ten");
 	private static final Pattern BACK = Pattern.compile("^(?:go )?back(?: a screen)?$");
 	private static final Pattern MENU = Pattern.compile("^(?:open|show)(?: me)?(?: the)? menu$");
 	/** Commands that the web pages (YouTube, the browser) understand by themselves. */
@@ -76,6 +85,11 @@ final class ScreenCommands {
 				addWeb(out, m.group(1), m.group(2), false);
 			} else if ((m = TYPE.matcher(c)).matches()) {
 				out.add("search for " + m.group(1));
+			} else if (scroll(c) != null) {
+				// The web pages only know "scroll down", so it's said as often as was asked for
+				String one = EXTRA.matcher(TIMES.matcher(c).replaceFirst("")).replaceAll("");
+				if (one.matches("(?:scroll|page) .*")) one = "scroll " + scroll(c);
+				for (int i = times(c); i > 0; i--) out.add(one);
 			} else {
 				out.add(part.trim());
 			}
@@ -115,8 +129,23 @@ final class ScreenCommands {
 
 	/** up, down, left or right, or null. */
 	static String scroll(String command) {
-		Matcher m = SCROLL.matcher(clean(command));
+		String c = TIMES.matcher(clean(command)).replaceFirst("");
+		Matcher m = SCROLL.matcher(EXTRA.matcher(c).replaceAll(""));
 		return m.matches() ? m.group(1) : null;
+	}
+
+	/** How many times the command asks for: 1 if it doesn't say, 10 at most. */
+	static int times(String command) {
+		Matcher m = TIMES.matcher(clean(command));
+		if (!m.find()) return 1;
+		if (m.group(1) != null) return m.group(1).startsWith("couple") ? 2 : 3;
+		if (m.group(3) != null) {
+			return m.group(3).equals("once") ? 1 : m.group(3).equals("twice") ? 2 : 3;
+		}
+		String n = m.group(2);
+		int i = NUMBERS.indexOf(n) + 1;
+		if (i == 0) i = Integer.parseInt(n);
+		return Math.max(1, Math.min(i, 10));
 	}
 
 	static boolean isBack(String command) {

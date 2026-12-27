@@ -367,7 +367,7 @@ public class AssistantManager implements AssistantPrefs {
 			return reply("The " + section + " section is not available right now.", voice, true);
 		}
 
-		if ((web != null) && ScreenCommands.isWebCommand(part)) {
+		if ((web != null) && ScreenCommands.isWebCommand(part) && !unknownScroll(web, part)) {
 			return toPage(ScreenCommands.clean(part));
 		}
 
@@ -389,6 +389,12 @@ public class AssistantManager implements AssistantPrefs {
 			return toPage(ScreenCommands.clean(part));
 		}
 		return null;
+	}
+
+	/** A scroll said in words that the page doesn't know: left to the AI to understand. */
+	private static boolean unknownScroll(MainActivityFragment web, String part) {
+		String c = ScreenCommands.clean(part);
+		return c.startsWith("scroll ") && !c.contains(" and then ") && !web.isPageCommand(c);
 	}
 
 	/** An answer that is shown but not spoken, so that it doesn't talk over what was asked for. */
@@ -572,6 +578,11 @@ public class AssistantManager implements AssistantPrefs {
 				else listenTurn(session);
 			});
 		});
+	}
+
+	/** Tells whether the spoken conversation is going on, with the microphone in use. */
+	public boolean isTalking() {
+		return talkSession != 0;
 	}
 
 	/** Ends the talk, if there is one. */

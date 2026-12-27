@@ -1135,7 +1135,12 @@ public final class WebVoice {
 	 */
 	public static void speak(FermataWebView web, String text) {
 		MainActivityDelegate app = MainActivityDelegate.get(web.getContext());
-		if ((app != null) && app.isVoiceControlActive()) return;
+		if (app != null) {
+			if (app.isVoiceControlActive()) return;
+			// The AI assistant's microphone would hear it too, and take it for what was said
+			var ai = me.aap.fermata.ai.AssistantManager.get(app);
+			if ((ai != null) && ai.isTalking()) return;
+		}
 		WebBrowserAddon a = web.getAddon();
 		if ((a != null) && a.isVoiceFeedback()) WebSpeech.speak(web.getContext(), text);
 	}
