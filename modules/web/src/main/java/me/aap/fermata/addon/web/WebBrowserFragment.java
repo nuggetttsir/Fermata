@@ -115,6 +115,12 @@ public class WebBrowserFragment extends MainActivityFragment
 	}
 
 	@Override
+	public boolean isPageCommand(String text) {
+		FermataWebView v = getWebView();
+		return (v != null) && WebVoice.isCommand(v, text, false, null);
+	}
+
+	@Override
 	public boolean runVoiceText(String text) {
 		FermataWebView v = getWebView();
 		if ((v == null) || (v.getWebChromeClient() == null)) return false;

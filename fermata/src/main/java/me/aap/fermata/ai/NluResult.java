@@ -1,6 +1,7 @@
 package me.aap.fermata.ai;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import androidx.annotation.NonNull;
@@ -42,6 +43,7 @@ public class NluResult {
 		DENY,            // no / cancel
 		HELP,
 		SCREEN,          // slots: command - scroll, click, go back and so on
+		ACTIONS,         // one or several actions of AiActions, see steps
 		CHAT,            // free-form question, goes to the cloud provider (or is politely declined offline)
 		UNKNOWN;
 
@@ -65,6 +67,25 @@ public class NluResult {
 	public static final String SLOT_MEMORY_ACTION = "memory_action"; // show|clear|forget
 	public static final String SLOT_REPLY = "reply";       // conversational reply text (cloud provider)
 
+	/** One action of {@link AiActions} that the cloud AI asked for. */
+	public static final class Step {
+		@NonNull
+		public final String name;
+		@NonNull
+		public final String value;
+		@NonNull
+		public final String kind;
+
+		public Step(@NonNull String name, @NonNull String value, @NonNull String kind) {
+			this.name = name;
+			this.value = value;
+			this.kind = kind;
+		}
+	}
+
+	/** The actions to run, in order. Empty unless the intent is {@link Intent#ACTIONS}. */
+	@NonNull
+	public final List<Step> steps;
 	@NonNull
 	public final Intent intent;
 	@NonNull
@@ -86,6 +107,16 @@ public class NluResult {
 		this.confidence = confidence;
 		this.utterance = utterance;
 		this.offline = offline;
+		this.steps = Collections.emptyList();
+	}
+
+	NluResult(@NonNull List<Step> steps, @NonNull String utterance) {
+		this.intent = Intent.ACTIONS;
+		this.slots = Collections.emptyMap();
+		this.confidence = 0.8f;
+		this.utterance = utterance;
+		this.offline = false;
+		this.steps = steps;
 	}
 
 	@Nullable

@@ -110,14 +110,38 @@ public class OpenAiProviderParseTest {
 	}
 
 	@Test
-	public void systemPromptContainsWhitelist() throws Exception {
-		// The provider prompt must restrict the model to the whitelist intents
-		assertNotNull(OpenAiCompatProvider.SYSTEM_PROMPT);
-		for (NluResult.Intent i : NluResult.Intent.values()) {
-			if (i == NluResult.Intent.UNKNOWN) continue;
-			assertTrue("Prompt misses intent " + i,
-					OpenAiCompatProvider.SYSTEM_PROMPT.contains(i.name()));
+	public void systemPromptListsEveryAction() {
+		for (AiActions.Action a : AiActions.all()) {
+			assertTrue("Prompt misses action " + a.name,
+					OpenAiCompatProvider.SYSTEM_PROMPT.contains("\n" + a.name + ": "));
 		}
+	}
+
+	/** A response whose message content is the given JSON. */
+	private static String envelope(String content) throws org.json.JSONException {
+		JSONObject message = new JSONObject();
+		message.put("message", new JSONObject().put("content", content));
+		return new JSONObject().put("choices", new org.json.JSONArray().put(message)).toString();
+	}
+
+	@Test
+	public void parsesSeveralActionsInOrder() throws Exception {
+		NluResult r = provider.parse("some jazz, louder", envelope("{\"actions\":[" +
+				"{\"name\":\"play\",\"value\":\"jazz\"},{\"name\":\"made_up\"}," +
+				"{\"name\":\"volume_up\",\"value\":null}],\"reply\":\"ok\"}"));
+		assertEquals(NluResult.Intent.ACTIONS, r.intent);
+		assertEquals(2, r.steps.size());
+		assertEquals("play", r.steps.get(0).name);
+		assertEquals("jazz", r.steps.get(0).value);
+		assertEquals("volume_up", r.steps.get(1).name);
+		assertEquals("", r.steps.get(1).value);
+	}
+
+	@Test
+	public void noActionsWithReplyIsChat() throws Exception {
+		NluResult r = provider.parse("hi", envelope("{\"actions\":[],\"reply\":\"Hello.\"}"));
+		assertEquals(NluResult.Intent.CHAT, r.intent);
+		assertEquals("Hello.", r.slot(NluResult.SLOT_REPLY));
 	}
 
 	@Test

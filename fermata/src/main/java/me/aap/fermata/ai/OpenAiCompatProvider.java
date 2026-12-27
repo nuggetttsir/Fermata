@@ -12,6 +12,7 @@ import org.json.JSONObject;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -48,6 +49,8 @@ import me.aap.utils.pref.PreferenceStore.Pref;
  * @author Fermata AI assistant
  */
 public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
+	private static final int MAX_STEPS = 6;
+	private static final String MAX_STEPS_TEXT = "6";
 
 	/** Supply of the provider configuration and the network state - keeps the class testable. */
 	public interface Config {
@@ -64,22 +67,17 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 	}
 
 	static final String SYSTEM_PROMPT =
-			"You are the voice assistant of the Fermata media player (music, video, IPTV). " +
-					"Understand the user's utterance and reply with STRICT JSON only, no markdown: " +
-					"{\"intent\": one of [PLAY,PAUSE,RESUME,STOP,NEXT,PREVIOUS,SEEK,SEEK_TO,SPEED,SEARCH," +
-					"OPEN_SECTION,RESUME_LAST,VOLUME,EQUALIZER,FAVORITES,IPTV_PROGRAMS,RECOMMEND,HISTORY," +
-					"MEMORY_MANAGE,APP_INFO,CONFIRM,DENY,HELP,SCREEN,CHAT,UNKNOWN], \"slots\": {\"query\": \"...\"," +
-					"\"kind\": \"...\", \"section\": \"...\", \"seconds\": \"...\", \"speed\": \"...\"," +
-					"\"volume\": \"...\", \"ordinal\": \"...\", \"subject\": \"...\", \"fav_action\": \"...\"," +
-					"\"eq_target\": \"...\", \"eq_delta\": \"...\", \"memory_action\": \"...\", \"command\": \"...\"}, " +
+			"You are the voice assistant of the Fermata media player (music, video, IPTV, YouTube, " +
+					"web browser). Understand what the user means, in any wording, and reply with STRICT " +
+					"JSON only, no markdown: {\"actions\": [{\"name\": \"...\", \"value\": \"...\"}], " +
 					"\"reply\": \"short friendly spoken answer\"}. " +
-					"Use SCREEN to control what is shown, with slot command being one of: scroll up, " +
-					"scroll down, go back, show numbers, open menu, open youtube tab, open browser tab, " +
-					"click <name>, full screen, exit full screen, search for <words>, " +
-					"play the first video. " +
-					"Use CHAT for general questions and conversation that are not media commands, and " +
-					"answer them in reply (max 2 sentences). Use UNKNOWN only if you cannot tell " +
-					"what the user means. Never invent media titles.";
+					"List every action that the user asked for, in the order to run them (at most " +
+					MAX_STEPS_TEXT + "). Use only the names listed below; value is empty if the action " +
+					"needs none. The actions play and recommend also take \"kind\": music or video. " +
+					"For general questions and conversation leave actions empty and answer in reply " +
+					"(max 2 sentences). If you cannot tell what the user means, leave both empty. " +
+					"Never invent media titles. Actions about a page need YouTube or the browser: if " +
+					"neither is shown, use open_section first. ACTIONS:" + AiActions.describe();
 
 	private static final String GEMINI_URL =
 			"https://generativelanguage.googleapis.com/v1beta/openai/chat/completions";
@@ -88,6 +86,12 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 	private static final int MAX_TOKENS = 2048;
 
 	private final Config cfg;
+	private volatile String screen = "";
+
+	/** What is shown now, so that the AI can choose between the page and the library. */
+	void setScreen(@NonNull String screen) {
+		this.screen = screen;
+	}
 
 	public OpenAiCompatProvider(@NonNull Config cfg) {
 		this.cfg = cfg;
@@ -149,7 +153,8 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 
 		try {
 			JSONArray msgs = new JSONArray();
-			msgs.put(msg("system", SYSTEM_PROMPT));
+			msgs.put(msg("system", screen.isEmpty() ? SYSTEM_PROMPT :
+					SYSTEM_PROMPT + "\nShown now: " + screen + "."));
 			int from = Math.max(0, history.size() - 8);
 			for (int i = from; i < history.size(); i++) {
 				ConversationManager.Turn t = history.get(i);
@@ -203,6 +208,10 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 			throw new IllegalArgumentException("Bad JSON in provider reply", e);
 		}
 
+		JSONArray actions = o.optJSONArray("actions");
+		if (actions != null) return parseActions(utterance, actions, o.optString("reply", ""));
+
+		// The single intent form, which some models keep to
 		String intentName = o.optString("intent", "UNKNOWN");
 		NluResult.Intent intent;
 		try {
@@ -224,6 +233,31 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 		String reply = o.optString("reply", "");
 		if (!reply.isBlank()) slots.put(NluResult.SLOT_REPLY, reply);
 		return new NluResult(intent, slots, 0.8f, utterance, false);
+	}
+
+	private static NluResult parseActions(String utterance, JSONArray actions, String reply) {
+		List<NluResult.Step> steps = new ArrayList<>();
+		for (int i = 0; (i < actions.length()) && (steps.size() < MAX_STEPS); i++) {
+			JSONObject a = actions.optJSONObject(i);
+			if (a == null) continue;
+			AiActions.Action action = AiActions.get(a.optString("name", ""));
+			if (action == null) continue;
+			steps.add(new NluResult.Step(action.name, text(a, "value"), text(a, "kind")));
+		}
+		if (!steps.isEmpty()) return new NluResult(steps, utterance);
+
+		boolean chat = (actions.length() == 0) && !reply.isBlank();
+		Map<String, String> slots = new HashMap<>();
+		if (chat) slots.put(NluResult.SLOT_REPLY, reply);
+		return new NluResult(chat ? NluResult.Intent.CHAT : NluResult.Intent.UNKNOWN, slots, 0.8f,
+				utterance, false);
+	}
+
+	/** A value on one line and of a sane length; empty if there is none. */
+	private static String text(JSONObject o, String name) {
+		if (o.isNull(name)) return "";
+		String v = o.optString(name, "").replaceAll("\\s+", " ").trim();
+		return (v.length() > 100) ? v.substring(0, 100).trim() : v;
 	}
 
 	@Override

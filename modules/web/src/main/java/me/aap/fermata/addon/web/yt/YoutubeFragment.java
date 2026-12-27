@@ -241,6 +241,12 @@ public class YoutubeFragment extends WebBrowserFragment implements FermataServic
 
 	// Voice commands said after "YouTube tab" (e.g. "go to the YouTube tab and search for cats")
 	@Override
+	public boolean isPageCommand(String text) {
+		YoutubeWebView v = getWebView();
+		return (v != null) && v.isPageCommand(text);
+	}
+
+	@Override
 	public boolean runVoiceText(String text) {
 		YoutubeWebView v = getWebView();
 		if ((v == null) || (v.getWebChromeClient() == null)) return false;

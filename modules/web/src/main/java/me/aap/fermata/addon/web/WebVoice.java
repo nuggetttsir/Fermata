@@ -535,6 +535,13 @@ public final class WebVoice {
 		return out;
 	}
 
+	/** Tells whether the text is a command of the page, without running it. */
+	public static boolean isCommand(FermataWebView web, String spoken, boolean youtube,
+																	Predicate<String> extraKnown) {
+		String t = clean(spoken);
+		return !t.isEmpty() && isKnown(web, t, youtube, extraKnown);
+	}
+
 	/** Tells whether the (cleaned) text is a command that run() or the caller handles. */
 	private static boolean isKnown(FermataWebView web, String t, boolean youtube,
 																				 Predicate<String> extraKnown) {

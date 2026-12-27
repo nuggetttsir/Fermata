@@ -62,6 +62,11 @@ public abstract class MainActivityFragment extends ActivityFragment {
 		return false;
 	}
 
+	/** True if the voice control of this screen knows the (cleaned) text as a command. */
+	public boolean isPageCommand(String text) {
+		return false;
+	}
+
 	public boolean isVoiceCommandsSupported() {
 		return false;
 	}

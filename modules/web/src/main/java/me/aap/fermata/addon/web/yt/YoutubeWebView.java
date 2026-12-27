@@ -888,6 +888,10 @@ public class YoutubeWebView extends FermataWebView {
 		WebVoice.runText(this, spoken, true, this::isYoutubeCommand, this::runOneVoiceCommand);
 	}
 
+	boolean isPageCommand(String text) {
+		return WebVoice.isCommand(this, text, true, this::isYoutubeCommand);
+	}
+
 	/** The commands of the YouTube screen itself (the others are in WebVoice). */
 	private boolean isYoutubeCommand(String t) {
 		return SEARCH_CMD.matcher(t).matches() || NEXT_CMD.matcher(t).matches() ||

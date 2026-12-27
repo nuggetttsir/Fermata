@@ -82,6 +82,7 @@ public class AssistantManager implements AssistantPrefs {
 	private final FermataControllers controllers;
 	private final CommandExecutor executor;
 	private final ProviderManager providers;
+	private OpenAiCompatProvider cloud;
 	private final SpeechRecognitionManager speech;
 	private final TtsManager tts;
 	private final PreferenceStore store;
@@ -367,8 +368,7 @@ public class AssistantManager implements AssistantPrefs {
 		}
 
 		if ((web != null) && ScreenCommands.isWebCommand(part)) {
-			deliver(ScreenCommands.clean(part), 0);
-			return note("On the page: " + part);
+			return toPage(ScreenCommands.clean(part));
 		}
 
 		String dir = ScreenCommands.scroll(part);
@@ -383,6 +383,10 @@ public class AssistantManager implements AssistantPrefs {
 		if (ScreenCommands.isMenu(part)) {
 			delegate.getNavBarMediator().showMenu(delegate);
 			return note("Opened the menu.");
+		}
+		// Whatever else the voice control of the page understands goes to the page
+		if ((web != null) && web.isPageCommand(ScreenCommands.clean(part))) {
+			return toPage(ScreenCommands.clean(part));
 		}
 		return null;
 	}
@@ -403,15 +407,92 @@ public class AssistantManager implements AssistantPrefs {
 		return ((id == R.id.youtube_fragment) || (id == R.id.web_browser_fragment)) ? f : null;
 	}
 
+	private FutureSupplier<String> toPage(String command) {
+		Promise<String> p = new Promise<>();
+		deliver(command, 0, p);
+		return p;
+	}
+
 	/** Waits until the page is ready, then gives it the command. */
-	private void deliver(String command, int attempt) {
+	private void deliver(String command, int attempt, Promise<String> p) {
 		MainActivityFragment f = activeWebPage();
-		if ((f != null) && f.runVoiceText(command)) return;
-		if (attempt >= 80) {
-			Log.e("Failed to give the command to the web page: ", command);
+		if ((f != null) && f.runVoiceText(command)) {
+			note("On the page: " + command).onSuccess(p::complete);
 			return;
 		}
-		delegate.getHandler().postDelayed(() -> deliver(command, attempt + 1), 100);
+		// A page that is being opened gets more time than one that isn't there at all
+		if (attempt >= ((f == null) ? 30 : 80)) {
+			Log.e("Failed to give the command to the web page: ", command);
+			abortChain = true;
+			reply("Open YouTube or the browser first.", false, true).onCompletion((r, err) -> p.complete(r));
+			return;
+		}
+		delegate.getHandler().postDelayed(() -> deliver(command, attempt + 1, p), 100);
+	}
+
+	// ------------------------------------------------------------------ actions of the cloud AI
+
+	private final AiActions.Host actionHost = new AiActions.Host() {
+		@Override
+		public boolean onPage() {
+			return activeWebPage() != null;
+		}
+
+		@Override
+		public FutureSupplier<String> media(@NonNull NluResult.Intent intent,
+																				@NonNull java.util.Map<String, String> slots) {
+			return execute(new NluResult(intent, slots, 0.8f, "", false), speakStep);
+		}
+
+		@Override
+		public FutureSupplier<String> screen(@NonNull String command) {
+			FutureSupplier<String> done = runLocal(command, speakStep);
+			return (done != null) ? done : reply("I can't do that on this screen.", speakStep, true);
+		}
+
+		@Override
+		public FutureSupplier<String> page(@NonNull String command) {
+			return toPage(command);
+		}
+	};
+
+	/** Only the last action of a request is answered aloud. */
+	private boolean speakStep;
+
+	private void runSteps(List<NluResult.Step> steps, int i, boolean voice, Promise<String> p) {
+		NluResult.Step step = steps.get(i);
+		AiActions.Action action = AiActions.get(step.name);
+		boolean last = (i + 1) >= steps.size();
+		speakStep = voice && last;
+		abortChain = false;
+		stopResumeAfter(step.name);
+		FutureSupplier<String> done = (action == null) ? null : action.run(actionHost, step);
+		if (done == null) {
+			done = reply("I didn't get the details for " + step.name.replace('_', ' ') + ".", speakStep,
+					true);
+		}
+		done.onCompletion((r, err) -> {
+			if (err != null) {
+				p.completeExceptionally(err);
+			} else if (last || abortChain) {
+				p.complete(r);
+			} else {
+				long delay = (action == null) ? AiActions.FAST : action.settle;
+				delegate.getHandler().postDelayed(() -> runSteps(steps, i + 1, voice, p), delay);
+			}
+		});
+	}
+
+	/** What was paused for listening must not come back after a pause or after other media. */
+	private void stopResumeAfter(String action) {
+		switch (action) {
+			case "pause", "stop" -> resumeMedia = resumeWeb = false;
+			case "play", "play_favorites", "resume_last", "tv", "open_section", "page_search",
+					"open_website", "click", "open_result", "open_bookmark", "page_back",
+					"next_page", "next", "previous" -> resumeWeb = false;
+			default -> {
+			}
+		}
 	}
 
 	// ------------------------------------------------------------------ talk (key binding)
@@ -460,7 +541,7 @@ public class AssistantManager implements AssistantPrefs {
 			}
 
 			String said = ScreenCommands.clean(r.text);
-			if (said.matches("(?:pause|stop)\\b.*")) resumeMedia = resumeWeb = false;
+			if (said.matches("(?:pause|stop|hold on|wait)\\b.*")) resumeMedia = resumeWeb = false;
 			// Don't restart the old video over a page that has been asked to change
 			if (ScreenCommands.isWebCommand(said) || (ScreenCommands.section(said) != null)) resumeWeb = false;
 			controllers.app().showTransient(r.text);
@@ -485,14 +566,16 @@ public class AssistantManager implements AssistantPrefs {
 		setState(State.IDLE);
 		if (resumeMedia && !delegate.getMediaSessionCallback().isPlaying()) {
 			delegate.getMediaSessionCallback().onPlay();
-		} else if (resumeWeb && (activeWebPage() != null)) {
-			deliver("play", 0);
+		} else if (resumeWeb) {
+			MainActivityFragment f = activeWebPage();
+			if (f != null) f.runVoiceText("play");
 		}
 		resumeMedia = resumeWeb = false;
 		delegate.resumeWakeWord();
 	}
 
 	private FutureSupplier<String> understand(String utterance, boolean voice) {
+		if (cloud != null) cloud.setScreen(screenName());
 		return providers.understand(utterance, conversation.getHistory()).then(nlu -> execute(nlu, voice),
 				e -> {
 					Log.e(e, "NLU failed");
@@ -500,7 +583,18 @@ public class AssistantManager implements AssistantPrefs {
 				});
 	}
 
+	private String screenName() {
+		MainActivityFragment f = activeWebPage();
+		if (f == null) return "the app (not a web page)";
+		return (f.getFragmentId() == R.id.youtube_fragment) ? "the YouTube page" : "a browser page";
+	}
+
 	private FutureSupplier<String> execute(NluResult nlu, boolean voice) {
+		if (nlu.intent == NluResult.Intent.ACTIONS) {
+			Promise<String> p = new Promise<>();
+			delegate.getHandler().post(() -> runSteps(nlu.steps, 0, voice, p));
+			return p;
+		}
 		if (nlu.intent == NluResult.Intent.SCREEN) {
 			String command = nlu.slot("command");
 			Promise<String> p = new Promise<>();
@@ -607,7 +701,8 @@ public class AssistantManager implements AssistantPrefs {
 	public void configureCloudProvider() {
 		// Always installed: isAvailable() reads the current settings on every request, so
 		// changes made on the settings page apply without restarting the app
-		providers.setCloudProvider(new OpenAiCompatProvider(new OpenAiCompatProvider.NetworkConfig(store)));
+		cloud = new OpenAiCompatProvider(new OpenAiCompatProvider.NetworkConfig(store));
+		providers.setCloudProvider(cloud);
 	}
 
 	public void destroy() {
