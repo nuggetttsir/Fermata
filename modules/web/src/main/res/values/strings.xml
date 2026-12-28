@@ -36,9 +36,7 @@
     <string name="youtube_player_controls_sub">Instead of Fermata\'s control panel: progress bar, captions, settings, double-tap to seek</string>
     <string name="try_to_skip_ad">Try to skip advertising</string>
     <string name="sponsorblock" translatable="false">SponsorBlock</string>
-    <string name="sponsorblock_sub">Skip crowd-sourced segments while watching YouTube.</string>
-    <string name="sponsorblock_enable">Enable SponsorBlock</string>
-    <string name="sponsorblock_enable_sub">Fetches segment data from sponsor.ajay.app for the current video.</string>
+    <string name="sponsorblock_sub">Always on. Skips crowd-sourced segments on YouTube, using data from sponsor.ajay.app.</string>
     <string name="sponsorblock_cat_sponsor">Sponsor segments</string>
     <string name="sponsorblock_cat_selfpromo">Self-promotion</string>
     <string name="sponsorblock_cat_interaction">Interaction reminders</string>

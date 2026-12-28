@@ -55,6 +55,8 @@ public class FermataChromeClient extends WebChromeClient {
 	private long touchStamp;
 	/** The page that the user has left the full screen on: it is not entered again automatically. */
 	private volatile String userExitUrl;
+	/** True while another tab is shown: the page must not be in full screen then. */
+	private boolean pageHidden;
 
 	public FermataChromeClient(FermataWebView web, ViewGroup fullScreenView) {
 		this.web = web;
@@ -173,6 +175,11 @@ public class FermataChromeClient extends WebChromeClient {
 
 	@Override
 	public void onShowCustomView(View view, CustomViewCallback callback) {
+		if (pageHidden) { // A late answer to a request made before the tab was switched
+			callback.onCustomViewHidden();
+			return;
+		}
+
 		if (view instanceof ViewGroup g) {
 			View focus = g.getFocusedChild();
 
@@ -225,6 +232,21 @@ public class FermataChromeClient extends WebChromeClient {
 		return customView != null;
 	}
 
+	protected boolean isPageHidden() {
+		return pageHidden;
+	}
+
+	/**
+	 * Switching tabs only hides the page. A hidden page left in full screen would keep its black full
+	 * screen view while the app has already left the video mode, so the full screen ends here.
+	 */
+	void setPageHidden(boolean hidden) {
+		pageHidden = hidden;
+		if (!hidden) return;
+		cancelFullScreenRequest();
+		exitFullScreen();
+	}
+
 	public ViewGroup getFullScreenView() {
 		return fullScreenView;
 	}
@@ -253,7 +275,7 @@ public class FermataChromeClient extends WebChromeClient {
 	@SuppressWarnings("UnusedReturnValue")
 	public FutureSupplier<Void> enterFullScreen() {
 		userExitUrl = null; // the user (or the app) wants the full screen again
-		if (isFullScreen()) return completedVoid();
+		if (pageHidden || isFullScreen()) return completedVoid();
 
 		Promise<Void> req;
 

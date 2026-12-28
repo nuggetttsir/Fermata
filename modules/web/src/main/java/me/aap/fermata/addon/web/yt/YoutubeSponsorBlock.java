@@ -16,13 +16,11 @@ import me.aap.fermata.addon.web.R;
 import me.aap.utils.function.BooleanSupplier;
 import me.aap.utils.log.Log;
 import me.aap.utils.misc.ChangeableCondition;
-import me.aap.utils.pref.PrefCondition;
 import me.aap.utils.pref.PreferenceSet;
 import me.aap.utils.pref.PreferenceStore;
 import me.aap.utils.pref.PreferenceStore.Pref;
 
 final class YoutubeSponsorBlock {
-	private static final Pref<BooleanSupplier> ENABLED = Pref.b("YT_SPONSOR_BLOCK", false);
 	private static final Pref<BooleanSupplier> ANNOUNCE = Pref.b("YT_SB_ANNOUNCE", true);
 	private static final Pref<BooleanSupplier> MARKERS = Pref.b("YT_SB_MARKERS", true);
 	private static final Category[] CATEGORIES = {
@@ -55,18 +53,10 @@ final class YoutubeSponsorBlock {
 
 		sponsorBlock.addBooleanPref(o -> {
 			o.store = ps;
-			o.pref = ENABLED;
-			o.title = R.string.sponsorblock_enable;
-			o.subtitle = R.string.sponsorblock_enable_sub;
-			o.visibility = visibility.copy();
-		});
-
-		sponsorBlock.addBooleanPref(o -> {
-			o.store = ps;
 			o.pref = ANNOUNCE;
 			o.title = R.string.sponsorblock_announce;
 			o.subtitle = R.string.sponsorblock_announce_sub;
-			o.visibility = sponsorBlockVisibility(visibility, ps);
+			o.visibility = visibility.copy();
 		});
 
 		sponsorBlock.addBooleanPref(o -> {
@@ -74,7 +64,7 @@ final class YoutubeSponsorBlock {
 			o.pref = MARKERS;
 			o.title = R.string.sponsorblock_markers;
 			o.subtitle = R.string.sponsorblock_markers_sub;
-			o.visibility = sponsorBlockVisibility(visibility, ps);
+			o.visibility = visibility.copy();
 		});
 
 		for (Category c : CATEGORIES) {
@@ -83,36 +73,26 @@ final class YoutubeSponsorBlock {
 				o.pref = c.pref;
 				o.title = c.title;
 				o.subtitle = c.subtitle;
-				o.visibility = sponsorBlockVisibility(visibility, ps);
+				o.visibility = visibility.copy();
 			});
 		}
 	}
 
 	static boolean isPreferenceChanged(List<Pref<?>> prefs) {
-		if (prefs.contains(ENABLED) || prefs.contains(ANNOUNCE) || prefs.contains(MARKERS)) return true;
+		if (prefs.contains(ANNOUNCE) || prefs.contains(MARKERS)) return true;
 		for (Category c : CATEGORIES) {
 			if (prefs.contains(c.pref)) return true;
 		}
 		return false;
 	}
 
-	static boolean isEnabled(PreferenceStore ps) {
-		return ps.getBooleanPref(ENABLED);
-	}
-
-	static void setEnabled(PreferenceStore ps, boolean enabled) {
-		ps.applyBooleanPref(ENABLED, enabled);
-	}
-
 	static String getConfigJson(PreferenceStore ps) {
-		return "{\"enabled\":" + ps.getBooleanPref(ENABLED) + ",\"announce\":" + ps.getBooleanPref(ANNOUNCE) +
+		return "{\"enabled\":true,\"announce\":" + ps.getBooleanPref(ANNOUNCE) +
 				",\"markers\":" + ps.getBooleanPref(MARKERS) +
 				",\"categories\":" + getCategoriesJson(ps) + ",\"actionTypes\":[\"skip\",\"poi\"]}";
 	}
 
-	static String getScript(Context ctx, PreferenceStore ps) {
-		if (!ps.getBooleanPref(ENABLED)) return "";
-
+	static String getScript(Context ctx) {
 		String s = script;
 		if (s != null) return s;
 
@@ -137,10 +117,6 @@ final class YoutubeSponsorBlock {
 			sb.append('\"').append(c.name).append('\"');
 		}
 		return sb.append(']').toString();
-	}
-
-	private static ChangeableCondition sponsorBlockVisibility(ChangeableCondition visibility, PreferenceStore ps) {
-		return visibility.copy().and(PrefCondition.create(ps, ENABLED));
 	}
 
 	private static final class Category {

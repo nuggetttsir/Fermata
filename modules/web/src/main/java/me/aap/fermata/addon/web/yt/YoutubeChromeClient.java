@@ -48,7 +48,7 @@ public class YoutubeChromeClient extends FermataChromeClient {
 
 	@Override
 	public void onShowCustomView(View view, CustomViewCallback callback) {
-		getWebView().setVisibility(GONE);
+		if (!isPageHidden()) getWebView().setVisibility(GONE);
 		super.onShowCustomView(view, callback);
 	}
 

@@ -335,7 +335,7 @@ public class YoutubeWebView extends FermataWebView {
 	}
 
 	private void injectSponsorBlock() {
-		String script = YoutubeSponsorBlock.getScript(getContext(), getAddon().getPreferenceStore());
+		String script = YoutubeSponsorBlock.getScript(getContext());
 		if (!script.isEmpty()) evaluateJavascript(script, result -> configureSponsorBlock());
 		else configureSponsorBlock();
 	}
@@ -972,9 +972,7 @@ public class YoutubeWebView extends FermataWebView {
 
 		Matcher m = SB_TOGGLE_CMD.matcher(t);
 		if (m.matches()) {
-			boolean on = "on".equals(m.group(1)) || "enable".equals(m.group(2));
-			YoutubeSponsorBlock.setEnabled(getAddon().getPreferenceStore(), on);
-			voiceMessage(on ? "SponsorBlock is on" : "SponsorBlock is off");
+			voiceMessage("SponsorBlock is always on");
 			return true;
 		}
 		return false;
@@ -984,7 +982,7 @@ public class YoutubeWebView extends FermataWebView {
 	private void sponsorBlockAction(String call, String done, String nothing) {
 		evaluateJavascript("(window.FermataSponsorBlock && window.FermataSponsorBlock." + call + ") || 'off'", r -> {
 			if (r == null) return;
-			if (r.contains("off")) voiceMessage("SponsorBlock is off. Say turn on SponsorBlock.");
+			if (r.contains("off")) voiceMessage("SponsorBlock isn't ready yet");
 			else if (r.contains("none")) voiceMessage(nothing);
 			else voiceMessage(done);
 		});
