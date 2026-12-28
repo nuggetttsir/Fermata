@@ -135,7 +135,7 @@ public abstract class CustomizableNavBarMediator implements NavBarView.Mediator,
 
 		NavBarView nb = (NavBarView) v.getParent();
 		OverlayMenuView menu = createOverlayMenu(nb, false);
-		ColorStateList tint = extButton.getIcon().getImageTintList();
+		ColorStateList tint = ColorStateList.valueOf(nb.getTint());
 		menu.show(b -> {
 			int selectedId = extButton.getId();
 			OverlayMenuItemView selected = null;
@@ -144,8 +144,7 @@ public abstract class CustomizableNavBarMediator implements NavBarView.Mediator,
 				int id = i.getId();
 				OverlayMenuItemView item = (OverlayMenuItemView) b.addItem(id,
 						i.getIcon(), i.getText()).setData(i);
-				item.setTextColor(tint);
-				TextViewCompat.setCompoundDrawableTintList(item, tint);
+				decorateExtItem(item, i, tint);
 				if (id == selectedId) selected = item;
 			}
 
@@ -162,7 +161,8 @@ public abstract class CustomizableNavBarMediator implements NavBarView.Mediator,
 		int idx = nb.indexOfChild(v);
 		int count = nb.getChildCount();
 		OverlayMenuView menu = createOverlayMenu(nb, true);
-		ColorStateList tint = btn.getIcon().getImageTintList();
+		// Not the color of the button: it may be unreadable on the background of the menu
+		ColorStateList tint = ColorStateList.valueOf(nb.getTint());
 		menu.show(b -> {
 			if (nb.getPosition() == POSITION_BOTTOM) {
 				if (idx != 0) {
@@ -233,6 +233,13 @@ public abstract class CustomizableNavBarMediator implements NavBarView.Mediator,
 		lp.height = WRAP_CONTENT;
 		lp.width = WRAP_CONTENT;
 		return menu;
+	}
+
+	/** Colors an item of the menu of the buttons that don't fit on the bar. */
+	protected void decorateExtItem(OverlayMenuItemView view, NavBarItem item,
+																 ColorStateList themeTint) {
+		view.setTextColor(themeTint);
+		TextViewCompat.setCompoundDrawableTintList(view, themeTint);
 	}
 
 	protected boolean extItemSelected(OverlayMenuItem item) {

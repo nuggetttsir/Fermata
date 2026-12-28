@@ -194,6 +194,12 @@ public class NavBarView extends LinearLayoutCompat implements ActivityListener {
 		return tint;
 	}
 
+	/** The color of the icons of the theme. */
+	@ColorInt
+	public int getThemeTint() {
+		return tint;
+	}
+
 	@Override
 	public View focusSearch(View focused, int direction) {
 		View v = getMediator().focusSearch(this, focused, direction);

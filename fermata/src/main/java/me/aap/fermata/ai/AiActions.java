@@ -168,7 +168,13 @@ final class AiActions {
 				"buttons:name=position, position is a number from 1, first or last; buttons also " +
 				"have play_pause, tabs also have menu");
 		custom("reset_layout", "normal order with nothing hidden; value: tabs or buttons");
-		custom("undo_change", "undo the last change of settings, tabs or buttons");
+		custom("set_color", "color of a tab of the nav bar; value: tab:primary=#RRGGBB or " +
+				"tab:secondary=#RRGGBB. Primary is the icon and label, secondary is the background " +
+				"behind them; use primary if the user doesn't say. Tabs as for hide_item and also " +
+				"menu, or all for every tab");
+		custom("reset_color", "back to the theme colors; value: tab, tab:primary, tab:secondary " +
+				"or all");
+		custom("undo_change", "undo the last change of settings, colors, tabs or buttons");
 		custom("list_customizations", "tell what can be changed");
 
 		// YouTube and the browser

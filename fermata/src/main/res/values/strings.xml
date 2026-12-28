@@ -41,6 +41,18 @@
     <string name="addon_name_poi" translatable="false">POI</string>
 
     <string name="interface_prefs">Interface</string>
+    <string name="color_switcher">Color switcher</string>
+    <string name="color_switcher_sub">Choose the colors of each tab</string>
+    <string name="tab_colors_title">%1$s tab</string>
+    <string name="primary_color">Primary color</string>
+    <string name="primary_color_sub">Icon and label: %1$s</string>
+    <string name="secondary_color">Secondary color</string>
+    <string name="secondary_color_sub">Background: %1$s</string>
+    <string name="tab_primary_color_title">%1$s: primary</string>
+    <string name="tab_secondary_color_title">%1$s: secondary</string>
+    <string name="color_theme">Theme color</string>
+    <string name="color_none">None</string>
+    <string name="reset_colors">Reset to theme colors</string>
     <string name="interface_prefs_aa">Android Auto</string>
     <string name="playback_settings">Playback settings</string>
     <string name="playback_control">Playback control</string>

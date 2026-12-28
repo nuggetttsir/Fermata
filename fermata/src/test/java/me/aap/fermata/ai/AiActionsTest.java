@@ -40,6 +40,12 @@ public class AiActionsTest {
 			did = "page " + command;
 			return Completed.completed(did);
 		}
+
+		@Override
+		public FutureSupplier<String> customize(String action, String value, String kind) {
+			did = "customize " + action + ' ' + value;
+			return Completed.completed(did);
+		}
 	}
 
 	private static String run(boolean onPage, String name, String value) {

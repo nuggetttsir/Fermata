@@ -14,9 +14,9 @@ import java.util.LinkedHashSet;
 import java.util.function.Consumer;
 
 /**
- * Everything of the app's look that the AI may change: the settings and the layout of the tabs and
- * of the player buttons. Only what is listed here can be read or written. To give the AI a new
- * setting, add it to the list below and to {@link FermataCustomizer}.
+ * Everything of the app's look that the AI may change: the settings, the colors of the tabs and the
+ * layout of the tabs and of the player buttons. Only what is listed here can be read or written.
+ * To give the AI a new setting, add it to the list below and to {@link FermataCustomizer}.
  *
  * @author Fermata AI assistant
  */
@@ -44,6 +44,11 @@ final class Customizer {
 		Set<String> hidden(String area);
 
 		void layout(String area, List<String> order, Set<String> hidden);
+
+		/** The color of a tab as ARGB, or 0 if it's the one of the theme. */
+		int tabColor(String tab, boolean secondary);
+
+		void tabColor(String tab, boolean secondary, int color);
 	}
 
 	static final class Result {
@@ -275,6 +280,110 @@ final class Customizer {
 		return ok("The " + a + " are back to normal.");
 	}
 
+	private static final Map<String, Integer> COLORS = new LinkedHashMap<>();
+
+	static {
+		COLORS.put("red", 0xFFFF0000);
+		COLORS.put("orange", 0xFFFF6D00);
+		COLORS.put("yellow", 0xFFFFD600);
+		COLORS.put("green", 0xFF00C853);
+		COLORS.put("teal", 0xFF00BFA5);
+		COLORS.put("cyan", 0xFF00E5FF);
+		COLORS.put("blue", 0xFF2962FF);
+		COLORS.put("purple", 0xFFAA00FF);
+		COLORS.put("pink", 0xFFFF4081);
+		COLORS.put("brown", 0xFF795548);
+		COLORS.put("gray", 0xFF9E9E9E);
+		COLORS.put("grey", 0xFF9E9E9E);
+		COLORS.put("black", 0xFF000000);
+		COLORS.put("white", 0xFFFFFFFF);
+	}
+
+	/** @param spec "tab:primary=color" or "tab:secondary=color", the tab may be "all" */
+	Result setColor(Backend b, String spec) {
+		int eq = spec.indexOf('=');
+		ColorTarget t = (eq < 0) ? null : colorTarget(b, spec.substring(0, eq));
+		if ((t == null) || (t.parts.length != 1)) {
+			return fail("I need a tab, and whether it's the primary or the secondary color.");
+		}
+		String value = spec.substring(eq + 1).trim();
+		Integer color = parseColor(value);
+		if (color == null) return fail("I don't know that color.");
+		for (String tab : t.tabs) applyColor(b, tab, t.parts[0], color);
+		// A hex code read aloud says nothing to the user
+		String said = value.startsWith("#") ? "changed" : "now " + value.toLowerCase(Locale.ROOT);
+		return ok("The " + t.part() + " of " + t.label + " is " + said + ".");
+	}
+
+	/** @param spec "tab", "tab:primary", "tab:secondary" or "all" */
+	Result resetColor(Backend b, String spec) {
+		ColorTarget t = colorTarget(b, spec);
+		if (t == null) return fail("I couldn't find that tab.");
+		for (String tab : t.tabs) {
+			for (boolean secondary : t.parts) applyColor(b, tab, secondary, 0);
+		}
+		String are = (t.parts.length == 1) ? " is" : " are";
+		return ok("The " + t.part() + " of " + t.label + are + " back to the theme.");
+	}
+
+	private void applyColor(Backend b, String tab, boolean secondary, int color) {
+		int old = b.tabColor(tab, secondary);
+		if (old == color) return;
+		remember(x -> x.tabColor(tab, secondary, old));
+		b.tabColor(tab, secondary, color);
+	}
+
+	private static final class ColorTarget {
+		final List<String> tabs;
+		/** False stands for the primary color, true for the secondary one. */
+		final boolean[] parts;
+		final String label;
+
+		ColorTarget(List<String> tabs, boolean[] parts, String label) {
+			this.tabs = tabs;
+			this.parts = parts;
+			this.label = label;
+		}
+
+		String part() {
+			if (parts.length != 1) return "colors";
+			return parts[0] ? "secondary color" : "primary color";
+		}
+	}
+
+	private static ColorTarget colorTarget(Backend b, String spec) {
+		int colon = spec.indexOf(':');
+		String tab = ((colon < 0) ? spec : spec.substring(0, colon)).trim().toLowerCase(Locale.ROOT);
+		String part = (colon < 0) ? "" : spec.substring(colon + 1).trim().toLowerCase(Locale.ROOT);
+		boolean[] parts;
+
+		switch (part) {
+			case "" -> parts = new boolean[]{false, true};
+			case "primary" -> parts = new boolean[]{false};
+			case "secondary" -> parts = new boolean[]{true};
+			default -> {
+				return null;
+			}
+		}
+
+		if (tab.equals("all")) return new ColorTarget(b.order(TABS), parts, "every tab");
+		if (tab.endsWith(" tab")) tab = tab.substring(0, tab.length() - 4);
+		Item item = item(b, TABS + ':' + tab);
+		if (item == null) return null;
+		return new ColorTarget(Collections.singletonList(item.name), parts,
+				"the " + item.name + " tab");
+	}
+
+	/** Returns null if the text is neither #RGB, #RRGGBB nor a known name. */
+	static Integer parseColor(String text) {
+		String v = text.trim().toLowerCase(Locale.ROOT);
+		if (v.matches("#[0-9a-f]{3}")) {
+			v = "#" + v.charAt(1) + v.charAt(1) + v.charAt(2) + v.charAt(2) + v.charAt(3) + v.charAt(3);
+		}
+		if (v.matches("#[0-9a-f]{6}")) return 0xFF000000 | Integer.parseInt(v.substring(1), 16);
+		return COLORS.get(v);
+	}
+
 	Result undo(Backend b) {
 		List<Consumer<Backend>> changes = undo.pollLast();
 		if (changes == null) return fail("There's nothing to undo.");
@@ -284,7 +393,8 @@ final class Customizer {
 	}
 
 	Result list(Backend b) {
-		return ok("Tabs: " + String.join(", ", b.order(TABS)) + ". Player buttons: " +
+		return ok("You can change the primary and secondary color of each tab. Tabs: " +
+				String.join(", ", b.order(TABS)) + ". Player buttons: " +
 				String.join(", ", b.order(BUTTONS)) + ". Settings: " +
 				String.join(", ", SETTINGS.keySet()).replace('_', ' ') + ".");
 	}

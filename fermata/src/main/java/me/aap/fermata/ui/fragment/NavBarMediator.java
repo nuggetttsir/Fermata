@@ -15,11 +15,13 @@ import static me.aap.utils.ui.view.NavBarView.POSITION_RIGHT;
 
 import android.content.Context;
 import android.content.DialogInterface;
+import android.content.res.ColorStateList;
 import android.view.View;
 
 import androidx.annotation.IdRes;
 import androidx.annotation.Nullable;
 import androidx.core.text.HtmlCompat;
+import androidx.core.widget.TextViewCompat;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -40,6 +42,7 @@ import me.aap.fermata.ui.activity.MainActivityPrefs;
 import me.aap.fermata.ui.view.BodyLayout;
 import me.aap.fermata.ui.view.ControlPanelView;
 import me.aap.fermata.ui.view.MediaItemListView;
+import me.aap.fermata.ui.view.TabColors;
 import me.aap.fermata.util.Utils;
 import me.aap.utils.collection.CollectionUtils;
 import me.aap.utils.function.Supplier;
@@ -53,6 +56,7 @@ import me.aap.utils.ui.fragment.ActivityFragment;
 import me.aap.utils.ui.fragment.GenericFragment;
 import me.aap.utils.ui.menu.OverlayMenu;
 import me.aap.utils.ui.menu.OverlayMenuItem;
+import me.aap.utils.ui.menu.OverlayMenuItemView;
 import me.aap.utils.ui.view.NavBarItem;
 import me.aap.utils.ui.view.NavBarView;
 import me.aap.utils.ui.view.NavButtonView;
@@ -125,6 +129,40 @@ public class NavBarMediator extends PrefNavBarMediator
 		}
 
 		return items;
+	}
+
+	@Override
+	public void addView(NavBarView nb, View v, @IdRes int id, View.OnClickListener onClick) {
+		super.addView(nb, v, id, onClick);
+		if (v instanceof NavButtonView b) applyColors(b);
+	}
+
+	@Override
+	protected NavButtonView.Ext setExtButton(@Nullable NavBarView nb, NavBarItem i) {
+		NavButtonView.Ext b = super.setExtButton(nb, i);
+		// The same button now stands for another tab
+		applyColors(b);
+		return b;
+	}
+
+	@Override
+	protected void decorateExtItem(OverlayMenuItemView view, NavBarItem item,
+																 ColorStateList themeTint) {
+		PreferenceStore store = MainActivityDelegate.get(view.getContext()).getPrefs();
+		String tab = shortName(idToName(item.getId()));
+		int primary = TabColors.get(store, tab, false);
+		int secondary = TabColors.get(store, tab, true);
+		ColorStateList tint =
+				(primary == TabColors.THEME) ? themeTint : ColorStateList.valueOf(primary);
+		view.setTextColor(tint);
+		TextViewCompat.setCompoundDrawableTintList(view, tint);
+		if (secondary != TabColors.THEME) NavButtonView.fillBehind(view, secondary);
+	}
+
+	private void applyColors(NavButtonView b) {
+		PreferenceStore store = getPreferenceStore(b.getNavBar());
+		String tab = shortName(idToName(b.getId()));
+		b.setColors(TabColors.get(store, tab, false), TabColors.get(store, tab, true));
 	}
 
 	@Override
@@ -327,8 +365,16 @@ public class NavBarMediator extends PrefNavBarMediator
 	@Override
 	public void onPreferenceChanged(PreferenceStore store, List<Pref<?>> prefs) {
 		NavBarView nb = navBar;
-		if ((nb != null) && prefs.contains(MainActivityPrefs.NAV_BAR_HIDDEN)) reload(nb);
-		else super.onPreferenceChanged(store, prefs);
+		if ((nb != null) && prefs.contains(MainActivityPrefs.NAV_BAR_HIDDEN)) {
+			reload(nb);
+		} else if ((nb != null) && TabColors.isChanged(prefs)) {
+			// No reload: a color being picked changes many times a second
+			for (int i = 0, n = nb.getChildCount(); i < n; i++) {
+				if (nb.getChildAt(i) instanceof NavButtonView b) applyColors(b);
+			}
+		} else {
+			super.onPreferenceChanged(store, prefs);
+		}
 	}
 
 	private Collection<String> getLayout(NavBarView nb) {
@@ -364,6 +410,26 @@ public class NavBarMediator extends PrefNavBarMediator
 			}
 		}
 		return items.toArray(new String[0]);
+	}
+
+	/** The label of the tab with this short name. */
+	public static String getTabTitle(Context ctx, String tab) {
+		switch (tab) {
+			case "folders":
+				return ctx.getString(R.string.folders);
+			case "favorites":
+				return ctx.getString(R.string.favorites);
+			case "playlists":
+				return ctx.getString(R.string.playlists);
+			case "assistant":
+				return ctx.getString(R.string.assistant_title);
+			case "menu":
+				return ctx.getString(R.string.menu);
+		}
+		for (AddonInfo ai : BuildConfig.ADDONS) {
+			if (shortName(ai.className).equals(tab)) return ctx.getString(ai.addonName);
+		}
+		return tab;
 	}
 
 	/** "me.aap.fermata.addon.web.yt.YoutubeAddon" is "youtube". */

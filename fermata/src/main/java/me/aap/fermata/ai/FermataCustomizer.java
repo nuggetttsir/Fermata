@@ -14,6 +14,7 @@ import me.aap.fermata.media.pref.PlaybackControlPrefs;
 import me.aap.fermata.ui.activity.MainActivityDelegate;
 import me.aap.fermata.ui.fragment.NavBarMediator;
 import me.aap.fermata.ui.view.ControlPanelView;
+import me.aap.fermata.ui.view.TabColors;
 import me.aap.utils.function.BooleanSupplier;
 import me.aap.utils.function.DoubleSupplier;
 import me.aap.utils.function.IntSupplier;
@@ -158,6 +159,16 @@ final class FermataCustomizer implements Customizer.Backend {
 			}
 		}
 		return set;
+	}
+
+	@Override
+	public int tabColor(String tab, boolean secondary) {
+		return TabColors.get(a.getPrefs(), tab, secondary);
+	}
+
+	@Override
+	public void tabColor(String tab, boolean secondary, int color) {
+		TabColors.set(a.getPrefs(), tab, secondary, color);
 	}
 
 	@Override

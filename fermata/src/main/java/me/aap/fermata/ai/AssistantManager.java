@@ -474,6 +474,8 @@ public class AssistantManager implements AssistantPrefs {
 					case "show_item" -> customizer.show(app, value, true);
 					case "move_item" -> customizer.move(app, value);
 					case "reset_layout" -> customizer.resetLayout(app, value);
+					case "set_color" -> customizer.setColor(app, value);
+					case "reset_color" -> customizer.resetColor(app, value);
 					case "undo_change" -> customizer.undo(app);
 					case "list_customizations" -> customizer.list(app);
 					default -> null;

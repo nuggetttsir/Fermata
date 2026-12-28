@@ -21,6 +21,7 @@ public class CustomizerTest {
 		final Map<String, Object> values = new HashMap<>();
 		List<String> tabs = new ArrayList<>(Arrays.asList("folders", "youtube", "menu"));
 		Set<String> hidden = new LinkedHashSet<>();
+		final Map<String, Integer> colors = new HashMap<>();
 
 		App() {
 			values.put("theme false", 6);
@@ -57,6 +58,17 @@ public class CustomizerTest {
 		@Override
 		public Set<String> hidden(String area) {
 			return new LinkedHashSet<>(hidden);
+		}
+
+		@Override
+		public int tabColor(String tab, boolean secondary) {
+			return colors.getOrDefault(tab + ' ' + secondary, 0);
+		}
+
+		@Override
+		public void tabColor(String tab, boolean secondary, int color) {
+			if (color == 0) colors.remove(tab + ' ' + secondary);
+			else colors.put(tab + ' ' + secondary, color);
 		}
 
 		@Override
@@ -124,5 +136,33 @@ public class CustomizerTest {
 		assertTrue(app.hidden.contains("youtube"));
 		c.show(app, "tabs:youtube", true);
 		assertTrue(app.hidden.isEmpty());
+	}
+
+	@Test
+	public void tabColorsAreChecked() {
+		assertTrue(c.setColor(app, "YouTube tab:primary=#f00").ok);
+		assertEquals(0xFFFF0000, app.tabColor("youtube", false));
+		assertTrue(c.setColor(app, "youtube:secondary=White").ok);
+		assertEquals(0xFFFFFFFF, app.tabColor("youtube", true));
+		assertFalse(c.setColor(app, "youtube=red").ok);
+		assertFalse(c.setColor(app, "youtube:border=red").ok);
+		assertFalse(c.setColor(app, "nothing:primary=red").ok);
+		assertFalse(c.setColor(app, "youtube:primary=#12345").ok);
+		assertFalse(c.setColor(app, "youtube:primary").ok);
+	}
+
+	@Test
+	public void tabColorsAreResetAndUndone() {
+		c.beginRequest();
+		c.setColor(app, "all:primary=blue");
+		assertEquals(3, app.colors.size());
+		c.beginRequest();
+		assertTrue(c.resetColor(app, "youtube").ok);
+		assertEquals(0, app.tabColor("youtube", false));
+		c.undo(app);
+		assertEquals(0xFF2962FF, app.tabColor("youtube", false));
+		c.undo(app);
+		assertTrue(app.colors.isEmpty());
+		assertFalse(c.undo(app).ok);
 	}
 }

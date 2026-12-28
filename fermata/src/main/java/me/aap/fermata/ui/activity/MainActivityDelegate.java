@@ -777,6 +777,8 @@ public class MainActivityDelegate extends ActivityDelegate
                         return new AudioEffectsFragment();
                 } else if (id == R.id.subtitles_fragment) {
                         return new SubtitlesFragment();
+                } else if (id == R.id.color_picker_fragment) {
+                        return new me.aap.fermata.ui.fragment.ColorPickerFragment();
                 } else if (id == R.id.assistant_fragment) {
                         return new me.aap.fermata.ai.AssistantFragment();
                 }

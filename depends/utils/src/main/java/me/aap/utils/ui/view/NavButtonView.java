@@ -15,10 +15,14 @@ import android.graphics.CornerPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.ImageView;
 import android.widget.TextView;
 
+import androidx.annotation.ColorInt;
 import androidx.annotation.Nullable;
 import androidx.appcompat.widget.AppCompatImageView;
 import androidx.appcompat.widget.LinearLayoutCompat;
@@ -26,6 +30,7 @@ import androidx.core.widget.ImageViewCompat;
 
 import com.google.android.material.textview.MaterialTextView;
 
+import me.aap.utils.R;
 import me.aap.utils.ui.UiUtils;
 
 /**
@@ -35,6 +40,7 @@ import me.aap.utils.ui.UiUtils;
 public class NavButtonView extends LinearLayoutCompat {
 	private final NavBarView navBar;
 	private final int pad;
+	private ColorStateList themeTextColors;
 
 	public NavButtonView(NavBarView navBar) {
 		super(navBar.getContext());
@@ -62,6 +68,7 @@ public class NavButtonView extends LinearLayoutCompat {
 			lp.gravity = Gravity.CENTER;
 			t.setLayoutParams(lp);
 			t.setTextAppearance(navBar.textAppearance);
+			themeTextColors = t.getTextColors();
 			t.setVisibility(GONE);
 			addView(t);
 		}
@@ -81,6 +88,38 @@ public class NavButtonView extends LinearLayoutCompat {
 		}
 		TextView t = getText();
 		if (t != null) t.setVisibility(selected ? VISIBLE : GONE);
+	}
+
+	/**
+	 * Colors this button. A color of 0 means the one of the theme.
+	 *
+	 * @param primary   the color of the icon and of the label
+	 * @param secondary the color behind them
+	 */
+	public void setColors(@ColorInt int primary, @ColorInt int secondary) {
+		ImageViewCompat.setImageTintList(getIcon(),
+				ColorStateList.valueOf((primary == 0) ? navBar.getTint() : primary));
+		TextView t = getText();
+
+		if (t != null) {
+			if (primary != 0) t.setTextColor(primary);
+			else if (themeTextColors != null) t.setTextColor(themeTextColors);
+		}
+
+		setBackgroundResource(R.drawable.focusable_shape_transparent);
+		if (secondary != 0) fillBehind(this, secondary);
+		invalidate();
+	}
+
+	/** Puts the color behind the background of the view, which keeps the focus and ripple visible. */
+	public static void fillBehind(View v, @ColorInt int color) {
+		GradientDrawable fill = new GradientDrawable();
+		fill.setColor(color);
+		fill.setCornerRadius(toPx(v.getContext(), 5));
+		Drawable bg = v.getBackground();
+		// Detached first: replacing it later would cut its link to the new drawable, and the ripple
+		v.setBackground(null);
+		v.setBackground((bg == null) ? fill : new LayerDrawable(new Drawable[]{fill, bg}));
 	}
 
 	public void setIcon(Drawable icon) {
@@ -161,7 +200,8 @@ public class NavButtonView extends LinearLayoutCompat {
 			paint.setPathEffect(corner);
 			paint.setStyle(Paint.Style.STROKE);
 			paint.setStrokeWidth(w);
-			paint.setColor(nb.getTint());
+			ColorStateList iconTint = getIcon().getImageTintList();
+			paint.setColor((iconTint == null) ? nb.getTint() : iconTint.getDefaultColor());
 			paint.setAntiAlias(true);
 			canvas.drawPath(path, paint);
 		}

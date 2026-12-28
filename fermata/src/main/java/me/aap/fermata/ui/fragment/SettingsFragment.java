@@ -71,6 +71,7 @@ import me.aap.fermata.media.pref.PlaybackControlPrefs;
 import me.aap.fermata.ui.activity.MainActivityDelegate;
 import me.aap.fermata.ui.activity.MainActivityListener;
 import me.aap.fermata.ui.activity.MainActivityPrefs;
+import me.aap.fermata.ui.view.TabColors;
 import me.aap.fermata.util.Utils;
 import me.aap.utils.app.App;
 import me.aap.utils.collection.CollectionUtils;
@@ -157,7 +158,8 @@ public class SettingsFragment extends MainActivityFragment
 		a.removeBroadcastListener(this);
 		a.getPrefs().removeBroadcastListener(this);
 		FermataApplication.get().getAddonManager()
-				.removeBroadcastListeners(l -> l instanceof AddonPrefsBuilder);
+				.removeBroadcastListeners(
+						l -> (l instanceof AddonPrefsBuilder) || (l instanceof ColorPrefsBuilder));
 		if (adapter != null) adapter.onDestroy();
 		adapter = null;
 	}
@@ -172,7 +174,16 @@ public class SettingsFragment extends MainActivityFragment
 		MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(a -> {
 			if (adapter == null) return;
 			if (MainActivityPrefs.hasTextIconSizePref(a, prefs)) adapter.setSize(a.getTextIconSize());
+			// The colors are shown in the subtitles; the AI may change them while this is open
+			if (!isHidden() && TabColors.isChanged(prefs)) adapter.notifyDataSetChanged();
 		});
+	}
+
+	@Override
+	public void onHiddenChanged(boolean hidden) {
+		super.onHiddenChanged(hidden);
+		// Back from the color picker: the subtitles have to show the new color
+		if (!hidden && (adapter != null)) adapter.notifyDataSetChanged();
 	}
 
 	@Override
@@ -333,6 +344,9 @@ public class SettingsFragment extends MainActivityFragment
 			o.stringValues = CollectionUtils.mapToArray(MainActivityPrefs.Lang.getValues(),
 					v -> v.locale.getDisplayName(), String[]::new);
 		});
+
+		ColorPrefsBuilder colors = new ColorPrefsBuilder(a);
+		set.subSet(colors).configure(colors::configure);
 
 		sub1 = set.subSet(o -> o.title = R.string.key_bindings);
 		var actions = Action.getAll();
@@ -998,6 +1012,64 @@ public class SettingsFragment extends MainActivityFragment
 		} catch (Exception err) {
 			Log.e(err);
 			showAlert(a.getContext(), err.getLocalizedMessage());
+		}
+	}
+
+	/** The color switcher: a page for each tab of the nav bar, with its two colors. */
+	private final class ColorPrefsBuilder
+			implements Consumer<PreferenceView.Opts>, AddonManager.Listener {
+		private final MainActivityDelegate a;
+		private PreferenceSet set;
+
+		ColorPrefsBuilder(MainActivityDelegate a) {
+			this.a = a;
+			FermataApplication.get().getAddonManager().addBroadcastListener(this);
+		}
+
+		void configure(PreferenceSet set) {
+			this.set = set;
+			var prefs = a.getPrefs();
+
+			for (String tab : NavBarMediator.getTabs(prefs, prefs.getNavBarPosPref(a))) {
+				PreferenceSet tabSet = set.subSet(o -> o.ctitle = a.getContext()
+						.getString(R.string.tab_colors_title,
+								NavBarMediator.getTabTitle(a.getContext(), tab)));
+				addColor(tabSet, tab, false);
+				addColor(tabSet, tab, true);
+				tabSet.addButton(o -> {
+					o.title = R.string.reset_colors;
+					o.onClick = () -> {
+						TabColors.set(a.getPrefs(), tab, false, TabColors.THEME);
+						TabColors.set(a.getPrefs(), tab, true, TabColors.THEME);
+					};
+				});
+			}
+		}
+
+		private void addColor(PreferenceSet tabSet, String tab, boolean secondary) {
+			tabSet.addButton(o -> {
+				Context ctx = a.getContext();
+				int color = TabColors.get(a.getPrefs(), tab, secondary);
+				String value = (color != TabColors.THEME) ? TabColors.hex(color) :
+						ctx.getString(secondary ? R.string.color_none : R.string.color_theme);
+				o.title = secondary ? R.string.secondary_color : R.string.primary_color;
+				o.csubtitle = ctx.getString(secondary ? R.string.secondary_color_sub :
+						R.string.primary_color_sub, value);
+				o.onClick = () -> a.showFragment(R.id.color_picker_fragment,
+						new ColorPickerFragment.Target(tab, secondary));
+			});
+		}
+
+		@Override
+		public void accept(PreferenceView.Opts o) {
+			o.title = R.string.color_switcher;
+			o.subtitle = R.string.color_switcher_sub;
+		}
+
+		@Override
+		public void onAddonChanged(AddonManager mgr, AddonInfo info, boolean installed) {
+			// An addon may add or remove a tab
+			if (set != null) set.configure(this::configure);
 		}
 	}
 
