@@ -1,0 +1,230 @@
+diff -ru orig/modules/web/src/main/java/me/aap/fermata/addon/web/FermataChromeClient.java Fermata-master/modules/web/src/main/java/me/aap/fermata/addon/web/FermataChromeClient.java
+--- orig/modules/web/src/main/java/me/aap/fermata/addon/web/FermataChromeClient.java	2026-12-28 12:33:52.000000000 +0000
++++ Fermata-master/modules/web/src/main/java/me/aap/fermata/addon/web/FermataChromeClient.java	2026-12-28 16:21:07.090780964 +0000
+@@ -55,6 +55,8 @@
+ 	private long touchStamp;
+ 	/** The page that the user has left the full screen on: it is not entered again automatically. */
+ 	private volatile String userExitUrl;
++	/** True while another tab is shown: the page must not be in full screen then. */
++	private boolean pageHidden;
+ 
+ 	public FermataChromeClient(FermataWebView web, ViewGroup fullScreenView) {
+ 		this.web = web;
+@@ -173,6 +175,11 @@
+ 
+ 	@Override
+ 	public void onShowCustomView(View view, CustomViewCallback callback) {
++		if (pageHidden) { // A late answer to a request made before the tab was switched
++			callback.onCustomViewHidden();
++			return;
++		}
++
+ 		if (view instanceof ViewGroup g) {
+ 			View focus = g.getFocusedChild();
+ 
+@@ -225,6 +232,21 @@
+ 		return customView != null;
+ 	}
+ 
++	protected boolean isPageHidden() {
++		return pageHidden;
++	}
++
++	/**
++	 * Switching tabs only hides the page. A hidden page left in full screen would keep its black full
++	 * screen view while the app has already left the video mode, so the full screen ends here.
++	 */
++	void setPageHidden(boolean hidden) {
++		pageHidden = hidden;
++		if (!hidden) return;
++		cancelFullScreenRequest();
++		exitFullScreen();
++	}
++
+ 	public ViewGroup getFullScreenView() {
+ 		return fullScreenView;
+ 	}
+@@ -253,7 +275,7 @@
+ 	@SuppressWarnings("UnusedReturnValue")
+ 	public FutureSupplier<Void> enterFullScreen() {
+ 		userExitUrl = null; // the user (or the app) wants the full screen again
+-		if (isFullScreen()) return completedVoid();
++		if (pageHidden || isFullScreen()) return completedVoid();
+ 
+ 		Promise<Void> req;
+ 
+diff -ru orig/modules/web/src/main/java/me/aap/fermata/addon/web/WebBrowserFragment.java Fermata-master/modules/web/src/main/java/me/aap/fermata/addon/web/WebBrowserFragment.java
+--- orig/modules/web/src/main/java/me/aap/fermata/addon/web/WebBrowserFragment.java	2026-12-28 12:33:52.000000000 +0000
++++ Fermata-master/modules/web/src/main/java/me/aap/fermata/addon/web/WebBrowserFragment.java	2026-12-28 16:21:07.091008472 +0000
+@@ -80,6 +80,15 @@
+ 	}
+ 
+ 	@Override
++	public void onHiddenChanged(boolean hidden) {
++		super.onHiddenChanged(hidden);
++		FermataWebView v = getWebView();
++		if (v == null) return;
++		FermataChromeClient chrome = v.getWebChromeClient();
++		if (chrome != null) chrome.setPageHidden(hidden);
++	}
++
++	@Override
+ 	public void onDestroyView() {
+ 		MainActivityDelegate.getActivityDelegate(requireContext()).onSuccess(this::unregisterListeners);
+ 		super.onDestroyView();
+diff -ru orig/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeChromeClient.java Fermata-master/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeChromeClient.java
+--- orig/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeChromeClient.java	2026-12-28 12:33:52.000000000 +0000
++++ Fermata-master/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeChromeClient.java	2026-12-28 16:21:07.090885322 +0000
+@@ -48,7 +48,7 @@
+ 
+ 	@Override
+ 	public void onShowCustomView(View view, CustomViewCallback callback) {
+-		getWebView().setVisibility(GONE);
++		if (!isPageHidden()) getWebView().setVisibility(GONE);
+ 		super.onShowCustomView(view, callback);
+ 	}
+ 
+diff -ru orig/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeSponsorBlock.java Fermata-master/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeSponsorBlock.java
+--- orig/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeSponsorBlock.java	2026-12-28 12:33:52.000000000 +0000
++++ Fermata-master/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeSponsorBlock.java	2026-12-28 16:21:07.091614682 +0000
+@@ -16,13 +16,11 @@
+ import me.aap.utils.function.BooleanSupplier;
+ import me.aap.utils.log.Log;
+ import me.aap.utils.misc.ChangeableCondition;
+-import me.aap.utils.pref.PrefCondition;
+ import me.aap.utils.pref.PreferenceSet;
+ import me.aap.utils.pref.PreferenceStore;
+ import me.aap.utils.pref.PreferenceStore.Pref;
+ 
+ final class YoutubeSponsorBlock {
+-	private static final Pref<BooleanSupplier> ENABLED = Pref.b("YT_SPONSOR_BLOCK", false);
+ 	private static final Pref<BooleanSupplier> ANNOUNCE = Pref.b("YT_SB_ANNOUNCE", true);
+ 	private static final Pref<BooleanSupplier> MARKERS = Pref.b("YT_SB_MARKERS", true);
+ 	private static final Category[] CATEGORIES = {
+@@ -55,18 +53,10 @@
+ 
+ 		sponsorBlock.addBooleanPref(o -> {
+ 			o.store = ps;
+-			o.pref = ENABLED;
+-			o.title = R.string.sponsorblock_enable;
+-			o.subtitle = R.string.sponsorblock_enable_sub;
+-			o.visibility = visibility.copy();
+-		});
+-
+-		sponsorBlock.addBooleanPref(o -> {
+-			o.store = ps;
+ 			o.pref = ANNOUNCE;
+ 			o.title = R.string.sponsorblock_announce;
+ 			o.subtitle = R.string.sponsorblock_announce_sub;
+-			o.visibility = sponsorBlockVisibility(visibility, ps);
++			o.visibility = visibility.copy();
+ 		});
+ 
+ 		sponsorBlock.addBooleanPref(o -> {
+@@ -74,7 +64,7 @@
+ 			o.pref = MARKERS;
+ 			o.title = R.string.sponsorblock_markers;
+ 			o.subtitle = R.string.sponsorblock_markers_sub;
+-			o.visibility = sponsorBlockVisibility(visibility, ps);
++			o.visibility = visibility.copy();
+ 		});
+ 
+ 		for (Category c : CATEGORIES) {
+@@ -83,36 +73,26 @@
+ 				o.pref = c.pref;
+ 				o.title = c.title;
+ 				o.subtitle = c.subtitle;
+-				o.visibility = sponsorBlockVisibility(visibility, ps);
++				o.visibility = visibility.copy();
+ 			});
+ 		}
+ 	}
+ 
+ 	static boolean isPreferenceChanged(List<Pref<?>> prefs) {
+-		if (prefs.contains(ENABLED) || prefs.contains(ANNOUNCE) || prefs.contains(MARKERS)) return true;
++		if (prefs.contains(ANNOUNCE) || prefs.contains(MARKERS)) return true;
+ 		for (Category c : CATEGORIES) {
+ 			if (prefs.contains(c.pref)) return true;
+ 		}
+ 		return false;
+ 	}
+ 
+-	static boolean isEnabled(PreferenceStore ps) {
+-		return ps.getBooleanPref(ENABLED);
+-	}
+-
+-	static void setEnabled(PreferenceStore ps, boolean enabled) {
+-		ps.applyBooleanPref(ENABLED, enabled);
+-	}
+-
+ 	static String getConfigJson(PreferenceStore ps) {
+-		return "{\"enabled\":" + ps.getBooleanPref(ENABLED) + ",\"announce\":" + ps.getBooleanPref(ANNOUNCE) +
++		return "{\"enabled\":true,\"announce\":" + ps.getBooleanPref(ANNOUNCE) +
+ 				",\"markers\":" + ps.getBooleanPref(MARKERS) +
+ 				",\"categories\":" + getCategoriesJson(ps) + ",\"actionTypes\":[\"skip\",\"poi\"]}";
+ 	}
+ 
+-	static String getScript(Context ctx, PreferenceStore ps) {
+-		if (!ps.getBooleanPref(ENABLED)) return "";
+-
++	static String getScript(Context ctx) {
+ 		String s = script;
+ 		if (s != null) return s;
+ 
+@@ -139,10 +119,6 @@
+ 		return sb.append(']').toString();
+ 	}
+ 
+-	private static ChangeableCondition sponsorBlockVisibility(ChangeableCondition visibility, PreferenceStore ps) {
+-		return visibility.copy().and(PrefCondition.create(ps, ENABLED));
+-	}
+-
+ 	private static final class Category {
+ 		final String name;
+ 		final Pref<BooleanSupplier> pref;
+diff -ru orig/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeWebView.java Fermata-master/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeWebView.java
+--- orig/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeWebView.java	2026-12-28 12:33:52.000000000 +0000
++++ Fermata-master/modules/web/src/main/java/me/aap/fermata/addon/web/yt/YoutubeWebView.java	2026-12-28 16:21:07.092113744 +0000
+@@ -335,7 +335,7 @@
+ 	}
+ 
+ 	private void injectSponsorBlock() {
+-		String script = YoutubeSponsorBlock.getScript(getContext(), getAddon().getPreferenceStore());
++		String script = YoutubeSponsorBlock.getScript(getContext());
+ 		if (!script.isEmpty()) evaluateJavascript(script, result -> configureSponsorBlock());
+ 		else configureSponsorBlock();
+ 	}
+@@ -972,9 +972,7 @@
+ 
+ 		Matcher m = SB_TOGGLE_CMD.matcher(t);
+ 		if (m.matches()) {
+-			boolean on = "on".equals(m.group(1)) || "enable".equals(m.group(2));
+-			YoutubeSponsorBlock.setEnabled(getAddon().getPreferenceStore(), on);
+-			voiceMessage(on ? "SponsorBlock is on" : "SponsorBlock is off");
++			voiceMessage("SponsorBlock is always on");
+ 			return true;
+ 		}
+ 		return false;
+@@ -984,7 +982,7 @@
+ 	private void sponsorBlockAction(String call, String done, String nothing) {
+ 		evaluateJavascript("(window.FermataSponsorBlock && window.FermataSponsorBlock." + call + ") || 'off'", r -> {
+ 			if (r == null) return;
+-			if (r.contains("off")) voiceMessage("SponsorBlock is off. Say turn on SponsorBlock.");
++			if (r.contains("off")) voiceMessage("SponsorBlock isn't ready yet");
+ 			else if (r.contains("none")) voiceMessage(nothing);
+ 			else voiceMessage(done);
+ 		});
+diff -ru orig/modules/web/src/main/res/values/strings.xml Fermata-master/modules/web/src/main/res/values/strings.xml
+--- orig/modules/web/src/main/res/values/strings.xml	2026-12-28 12:33:52.000000000 +0000
++++ Fermata-master/modules/web/src/main/res/values/strings.xml	2026-12-28 16:21:07.092497361 +0000
+@@ -36,9 +36,7 @@
+     <string name="youtube_player_controls_sub">Instead of Fermata\'s control panel: progress bar, captions, settings, double-tap to seek</string>
+     <string name="try_to_skip_ad">Try to skip advertising</string>
+     <string name="sponsorblock" translatable="false">SponsorBlock</string>
+-    <string name="sponsorblock_sub">Skip crowd-sourced segments while watching YouTube.</string>
+-    <string name="sponsorblock_enable">Enable SponsorBlock</string>
+-    <string name="sponsorblock_enable_sub">Fetches segment data from sponsor.ajay.app for the current video.</string>
++    <string name="sponsorblock_sub">Always on. Skips crowd-sourced segments on YouTube, using data from sponsor.ajay.app.</string>
+     <string name="sponsorblock_cat_sponsor">Sponsor segments</string>
+     <string name="sponsorblock_cat_selfpromo">Self-promotion</string>
+     <string name="sponsorblock_cat_interaction">Interaction reminders</string>
