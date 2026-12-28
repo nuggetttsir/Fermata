@@ -126,7 +126,7 @@ public class MainCarActivity extends CarActivity implements FermataActivity {
 	@Override
 	public void onStop() {
 		super.onStop();
-		getActivityDelegate().onSuccess(d -> d.getMediaSessionCallback().onCarScreenLeft());
+		getActivityDelegate().onSuccess(MainActivityDelegate::onCarScreenLeft);
 	}
 
 	@Override

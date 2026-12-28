@@ -917,17 +917,21 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
         /**
          * Takes the media buttons back if they may have been lost, e.g. after a web page has let go of
          * the audio focus. Called regularly while the app is on screen.
+         *
+         * @param takeFocus false while something else needs the audio focus (the wake word listening)
          */
-        public void refreshMediaButtons() {
+        public void refreshMediaButtons(boolean takeFocus) {
                 pulseIdlePlayback();
                 // Leave it alone while anything is playing, so as not to interrupt or quieten it
                 if (!keepSessionActive || isPlaying() || webAudioPlaying || (audioManager == null) ||
                                 audioManager.isMusicActive()) return;
                 if (!session.isActive()) setSessionActive(true);
-                focusHeld = false; // Ask again, a web page may have taken the focus since
                 quiet = true; // This runs too often to be logged
                 try {
-                        updateFocusHold();
+                        if (takeFocus) {
+                                focusHeld = false; // Ask again, a web page may have taken the focus since
+                                updateFocusHold();
+                        }
                         claimMediaButtons();
                 } finally {
                         quiet = false;
@@ -1001,18 +1005,21 @@ public class MediaSessionCallback extends MediaSessionCompat.Callback
                 // The silence must play while the session reports playing: it's what makes the system
                 // treat the session's playing state as real playback
                 claimMediaButtons();
-                setPlaybackState(new PlaybackStateCompat.Builder()
+                PlaybackStateCompat before = currentState;
+                PlaybackStateCompat pulse = new PlaybackStateCompat.Builder()
                                 .setActions(SUPPORTED_ACTIONS)
-                                .setState(STATE_PLAYING, currentState.getPosition(), 1.0f).build(), false);
+                                .setState(STATE_PLAYING, currentState.getPosition(), 1.0f).build();
+                setPlaybackState(pulse, false);
                 handler.postDelayed(() -> {
                         if (!idlePulse) return;
                         idlePulse = false;
                         if (!keepSessionActive) return;
-                        // Real playback (or a real pause) has taken over meanwhile: don't touch its state -
-                        // just re-publish it, as the pulse has kept Fermata's own UI out of it
+                        // With an item loaded, go back to its state from before the pulse. If real playback (or
+                        // a real pause) has taken over meanwhile, don't touch its state - just re-publish it, as
+                        // the pulse has kept Fermata's own UI out of it
                         MediaEngine e = getEngine();
                         if ((e != null) && (e.getSource() != null)) {
-                                setPlaybackState(currentState);
+                                setPlaybackState((currentState == pulse) ? before : currentState);
                                 return;
                         }
                         setPlaybackState(new PlaybackStateCompat.Builder()

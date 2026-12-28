@@ -184,10 +184,12 @@ public class MainActivityDelegate extends ActivityDelegate
         private final Runnable refreshMediaButtons = new Runnable() {
                 @Override
                 public void run() {
-                        // Not while listening, which has the audio focus
-                        if ((speechListener == null) &&
-                                        ((wakeWordListener == null) || !wakeWordListener.isRunning())) {
-                                getMediaSessionCallback().refreshMediaButtons();
+                        // Not while the voice control is listening. The wake word listens almost all the time
+                        // the app is on screen, so it must not stop this: the keys would stop reaching the app
+                        // until something is played. Only the audio focus is left to it.
+                        if (speechListener == null) {
+                                boolean wakeWord = (wakeWordListener != null) && wakeWordListener.isRunning();
+                                getMediaSessionCallback().refreshMediaButtons(!wakeWord);
                         }
                         getHandler().postDelayed(this, MEDIA_BUTTONS_REFRESH_INTERVAL);
                 }
@@ -406,6 +408,12 @@ public class MainActivityDelegate extends ActivityDelegate
         public void recreate() {
                 if (AUTO && isCarActivityNotMirror()) showAlert(getContext(), R.string.please_restart_app);
                 else getHandler().post(super::recreate);
+        }
+
+        /** The car screen is no longer visible: stop taking the media buttons back. */
+        public void onCarScreenLeft() {
+                getHandler().removeCallbacks(refreshMediaButtons);
+                getMediaSessionCallback().onCarScreenLeft();
         }
 
         @Override
