@@ -460,15 +460,50 @@ public class AssistantManager implements AssistantPrefs {
 		public FutureSupplier<String> page(@NonNull String command) {
 			return toPage(command);
 		}
+
+		@Override
+		public FutureSupplier<String> customize(@NonNull String action, @NonNull String value,
+																						@NonNull String kind) {
+			FermataCustomizer app = new FermataCustomizer(delegate);
+			Customizer.Result r;
+			try {
+				r = switch (action) {
+					case "set_setting" -> customizer.set(app, value, kind);
+					case "reset_setting" -> customizer.reset(app, value, kind, app::defaultValue);
+					case "hide_item" -> customizer.show(app, value, false);
+					case "show_item" -> customizer.show(app, value, true);
+					case "move_item" -> customizer.move(app, value);
+					case "reset_layout" -> customizer.resetLayout(app, value);
+					case "undo_change" -> customizer.undo(app);
+					case "list_customizations" -> customizer.list(app);
+					default -> null;
+				};
+			} catch (RuntimeException e) {
+				Log.e(e, "Failed to run ", action, ' ', value);
+				return reply("I couldn't change that.", speakStep, true);
+			}
+			return (r == null) ? null : reply(r.message, speakStep, !r.ok);
+		}
 	};
+
+	/** Shared, so that "undo" still works after the screen is rebuilt by a change. */
+	private static final Customizer customizer = new Customizer();
 
 	/** Only the last action of a request is answered aloud. */
 	private boolean speakStep;
 
 	private void runSteps(List<NluResult.Step> steps, int i, boolean voice, Promise<String> p) {
-		NluResult.Step step = steps.get(i);
+		if (i == 0) {
+			customizer.beginRequest();
+			// A new theme or nav bar position rebuilds the screen, so these go last
+			steps = new ArrayList<>(steps);
+			steps.sort(java.util.Comparator.comparing(
+					s -> Customizer.rebuildsScreen(s.name, s.value)));
+		}
+		List<NluResult.Step> run = steps;
+		NluResult.Step step = run.get(i);
 		AiActions.Action action = AiActions.get(step.name);
-		boolean last = (i + 1) >= steps.size();
+		boolean last = (i + 1) >= run.size();
 		speakStep = voice && last;
 		abortChain = false;
 		stopResumeAfter(step.name);
@@ -484,7 +519,7 @@ public class AssistantManager implements AssistantPrefs {
 				p.complete(r);
 			} else {
 				long delay = (action == null) ? AiActions.FAST : action.settle;
-				delegate.getHandler().postDelayed(() -> runSteps(steps, i + 1, voice, p), delay);
+				delegate.getHandler().postDelayed(() -> runSteps(run, i + 1, voice, p), delay);
 			}
 		});
 	}

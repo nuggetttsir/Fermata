@@ -41,6 +41,12 @@ final class AiActions {
 		FutureSupplier<String> screen(@NonNull String command);
 
 		FutureSupplier<String> page(@NonNull String command);
+
+		/** Changes the settings or the layout, see {@link Customizer}. */
+		default FutureSupplier<String> customize(@NonNull String action, @NonNull String value,
+																						 @NonNull String kind) {
+			return null;
+		}
 	}
 
 	static final class Action {
@@ -149,6 +155,22 @@ final class AiActions {
 		screen("open_menu", "open the app's menu", "open menu", FAST);
 		screen("show_numbers", "number what can be tapped on the screen", "show numbers", FAST);
 
+		// The look and the settings of the app
+		custom("set_setting", "change a setting; value: name=value, for numbers +x or -x changes " +
+				"the current one (sizes: 1 is normal, +0.2 is bigger); kind: car or phone only if the " +
+				"user names the screen. Settings: " + Customizer.describeSettings());
+		custom("reset_setting", "put one setting back to its default; value: its name");
+		custom("hide_item", "hide a tab of the nav bar or a player button; value: tabs:name or " +
+				"buttons:name. Tabs: folders, favorites, playlists, assistant, youtube, webbrowser, " +
+				"tv and other addons. Buttons: previous, rewind, forward, next");
+		custom("show_item", "show a hidden tab or button again; value as for hide_item");
+		custom("move_item", "move a tab or button; value: tabs:name=position or " +
+				"buttons:name=position, position is a number from 1, first or last; buttons also " +
+				"have play_pause, tabs also have menu");
+		custom("reset_layout", "normal order with nothing hidden; value: tabs or buttons");
+		custom("undo_change", "undo the last change of settings, tabs or buttons");
+		custom("list_customizations", "tell what can be changed");
+
 		// YouTube and the browser
 		page("page_search", "search on the YouTube or browser page", "search for {}", SLOW);
 		add("open_website", "open an address or site in the browser", SLOW, (h, s) -> s.value.isEmpty() ?
@@ -223,6 +245,10 @@ final class AiActions {
 	private static void add(String name, String description, long settle,
 													BiFunction<Host, NluResult.Step, FutureSupplier<String>> code) {
 		ALL.put(name, new Action(name, description, settle, code));
+	}
+
+	private static void custom(String name, String description) {
+		add(name, description, FAST, (h, s) -> h.customize(name, s.value, s.kind));
 	}
 
 	private static void page(String name, String description, String phrase, long settle) {

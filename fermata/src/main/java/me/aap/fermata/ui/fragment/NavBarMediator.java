@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import me.aap.fermata.BuildConfig;
@@ -35,6 +36,7 @@ import me.aap.fermata.addon.AddonManager;
 import me.aap.fermata.addon.FermataAddon;
 import me.aap.fermata.addon.FermataFragmentAddon;
 import me.aap.fermata.ui.activity.MainActivityDelegate;
+import me.aap.fermata.ui.activity.MainActivityPrefs;
 import me.aap.fermata.ui.view.BodyLayout;
 import me.aap.fermata.ui.view.ControlPanelView;
 import me.aap.fermata.ui.view.MediaItemListView;
@@ -73,7 +75,13 @@ public class NavBarMediator extends PrefNavBarMediator
 	@Override
 	protected Collection<NavBarItem> getItems(NavBarView nb) {
 		int max = nb.suggestItemCount() - 1;
-		Collection<String> names = getLayout(nb);
+		Collection<String> names = new ArrayList<>(getLayout(nb));
+		String[] hidden = getPreferenceStore(nb).getStringArrayPref(MainActivityPrefs.NAV_BAR_HIDDEN);
+		if (hidden != null) {
+			for (String h : hidden) {
+				if (!"menu".equals(h)) names.remove(h);
+			}
+		}
 		List<NavBarItem> items = new ArrayList<>(names.size());
 		AddonManager amgr = getAddonManager();
 		Context ctx = nb.getContext();
@@ -167,14 +175,7 @@ public class NavBarMediator extends PrefNavBarMediator
 
 	@Override
 	protected Pref<Supplier<String[]>> getPref(NavBarView nb) {
-		switch (nb.getPosition()) {
-			default:
-				return PREF_B;
-			case POSITION_LEFT:
-				return PREF_L;
-			case POSITION_RIGHT:
-				return PREF_R;
-		}
+		return getPref(nb.getPosition());
 	}
 
 	@Override
@@ -323,10 +324,68 @@ public class NavBarMediator extends PrefNavBarMediator
 		if (!Utils.openUrl(ctx, url)) showInfo(ctx, R.string.use_phone_for_donation);
 	}
 
+	@Override
+	public void onPreferenceChanged(PreferenceStore store, List<Pref<?>> prefs) {
+		NavBarView nb = navBar;
+		if ((nb != null) && prefs.contains(MainActivityPrefs.NAV_BAR_HIDDEN)) reload(nb);
+		else super.onPreferenceChanged(store, prefs);
+	}
+
 	private Collection<String> getLayout(NavBarView nb) {
+		return getLayout(getPreferenceStore(nb), getPref(nb));
+	}
+
+	/** All the tabs in the order of the nav bar at this position, the hidden ones included. */
+	public static List<String> getTabs(PreferenceStore store, int position) {
+		List<String> names = new ArrayList<>();
+		for (String n : getLayout(store, getPref(position))) names.add(shortName(n));
+		return names;
+	}
+
+	/** Applies the order, by the names of {@link #getTabs}, and hides the given tabs. */
+	public static void setTabs(PreferenceStore store, String[] order, String[] hidden) {
+		Collection<String> all = getLayout(store, PREF_B);
+		String[] items = toItems(order, all);
+		store.applyStringArrayPref(PREF_B, items);
+		store.applyStringArrayPref(PREF_L, items);
+		store.applyStringArrayPref(PREF_R, items);
+		// The hidden ones are kept by their short names
+		store.applyStringArrayPref(MainActivityPrefs.NAV_BAR_HIDDEN, toItems(hidden, all));
+	}
+
+	private static String[] toItems(String[] shortNames, Collection<String> all) {
+		List<String> items = new ArrayList<>(shortNames.length);
+		for (String s : shortNames) {
+			for (String n : all) {
+				if (shortName(n).equals(s)) {
+					items.add(n);
+					break;
+				}
+			}
+		}
+		return items.toArray(new String[0]);
+	}
+
+	/** "me.aap.fermata.addon.web.yt.YoutubeAddon" is "youtube". */
+	public static String shortName(String item) {
+		String s = item.substring(item.lastIndexOf('.') + 1);
+		if (s.endsWith("Addon")) s = s.substring(0, s.length() - 5);
+		return s.toLowerCase(Locale.ROOT);
+	}
+
+	private static Pref<Supplier<String[]>> getPref(int position) {
+		return switch (position) {
+			case POSITION_LEFT -> PREF_L;
+			case POSITION_RIGHT -> PREF_R;
+			default -> PREF_B;
+		};
+	}
+
+	private static Collection<String> getLayout(PreferenceStore store,
+																							Pref<Supplier<String[]>> prefKey) {
 		AddonManager amgr = FermataApplication.get().getAddonManager();
 		Set<String> names = newLinkedHashSet(BuildConfig.ADDONS.length + 5);
-		String[] pref = getPreferenceStore(nb).getStringArrayPref(getPref(nb));
+		String[] pref = store.getStringArrayPref(prefKey);
 		CollectionUtils.addAll(names, pref);
 		names.add("folders");
 		names.add("favorites");

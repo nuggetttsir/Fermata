@@ -73,7 +73,8 @@ public class OpenAiCompatProvider implements AiProvider, AssistantPrefs {
 					"\"reply\": \"short friendly spoken answer\"}. " +
 					"List every action that the user asked for, in the order to run them (at most " +
 					MAX_STEPS_TEXT + "). Use only the names listed below; value is empty if the action " +
-					"needs none. The actions play and recommend also take \"kind\": music or video. " +
+					"needs none. The actions play and recommend also take \"kind\": music or video, " +
+					"set_setting and reset_setting take car or phone. " +
 					"For general questions and conversation leave actions empty and answer in reply " +
 					"(max 2 sentences). If you cannot tell what the user means, leave both empty. " +
 					"Never invent media titles. Actions about a page need YouTube or the browser: if " +

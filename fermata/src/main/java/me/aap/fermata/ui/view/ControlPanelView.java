@@ -28,7 +28,11 @@ import androidx.core.view.GestureDetectorCompat;
 
 import com.google.android.material.textview.MaterialTextView;
 
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import me.aap.fermata.R;
 import me.aap.fermata.media.engine.AudioStreamInfo;
@@ -137,7 +141,99 @@ public class ControlPanelView extends ConstraintLayout
 		b.bindProgressBar(findViewById(R.id.seek_bar));
 		b.bindProgressTime(findViewById(R.id.seek_time));
 		b.bindProgressTotal(findViewById(R.id.seek_total));
+		arrangeButtons(findViewById(R.id.seek_bar).isEnabled());
 		b.bound();
+	}
+
+	private static final String[] BUTTON_NAMES =
+			{"previous", "rewind", "play_pause", "forward", "next"};
+	private static final int[] BUTTON_IDS = {R.id.control_prev, R.id.control_rw,
+			R.id.control_play_pause, R.id.control_ff, R.id.control_next};
+
+	/** The names of all the player buttons in their order, the hidden ones included. */
+	public static List<String> getButtons(PreferenceStore store) {
+		Set<String> all = new LinkedHashSet<>(Arrays.asList(BUTTON_NAMES));
+		Set<String> names = new LinkedHashSet<>();
+		String[] order = store.getStringArrayPref(MainActivityPrefs.PLAYER_BUTTONS);
+		if (order != null) {
+			for (String n : order) {
+				if (all.contains(n)) names.add(n);
+			}
+		}
+		names.addAll(all);
+		return new ArrayList<>(names);
+	}
+
+	/** GONE if the user has hidden the button, VISIBLE otherwise. */
+	public int getButtonVisibility(@IdRes int id) {
+		String[] hidden = getActivity().getPrefs().getStringArrayPref(MainActivityPrefs.PLAYER_HIDDEN);
+		if ((hidden == null) || (id == R.id.control_play_pause)) return VISIBLE;
+		for (int i = 0; i < BUTTON_IDS.length; i++) {
+			if (BUTTON_IDS[i] == id) {
+				return Arrays.asList(hidden).contains(BUTTON_NAMES[i]) ? GONE : VISIBLE;
+			}
+		}
+		return VISIBLE;
+	}
+
+	/** Puts the buttons in the user's order and hides the ones that are not wanted. */
+	void arrangeButtons(boolean seekable) {
+		List<String> names = getButtons(getActivity().getPrefs());
+		View[] buttons = new View[names.size()];
+		for (int i = 0; i < buttons.length; i++) {
+			buttons[i] = findViewById(BUTTON_IDS[Arrays.asList(BUTTON_NAMES).indexOf(names.get(i))]);
+		}
+
+		// Without the seek bar the side buttons are in the same row
+		int unset = LayoutParams.UNSET;
+		int left = seekable ? unset : R.id.show_hide_bars;
+		int right = seekable ? unset : R.id.control_menu_button;
+		View first = null;
+		View last = null;
+
+		for (int i = 0; i < buttons.length; i++) {
+			View b = buttons[i];
+			LayoutParams lp = (LayoutParams) b.getLayoutParams();
+			int prev = (i == 0) ? left : buttons[i - 1].getId();
+			int next = (i == (buttons.length - 1)) ? right : buttons[i + 1].getId();
+			lp.startToEnd = prev;
+			lp.startToStart = (prev == unset) ? PARENT_ID : unset;
+			lp.endToStart = next;
+			lp.endToEnd = (next == unset) ? PARENT_ID : unset;
+			b.setLayoutParams(lp);
+
+			boolean seekButton = (b.getId() == R.id.control_rw) || (b.getId() == R.id.control_ff);
+			int visibility = (seekButton && !seekable) ? GONE : getButtonVisibility(b.getId());
+			b.setVisibility(visibility);
+			b.setNextFocusLeftId(View.NO_ID);
+			b.setNextFocusRightId(View.NO_ID);
+
+			if (visibility == VISIBLE) {
+				if (first == null) first = b;
+				last = b;
+			}
+		}
+
+		View showHide = findViewById(R.id.show_hide_bars);
+		View menu = findViewById(R.id.control_menu_button);
+
+		// In the single row the ends of the chain have to point to the new outer buttons
+		if (!seekable) {
+			LayoutParams lp = (LayoutParams) showHide.getLayoutParams();
+			lp.endToStart = buttons[0].getId();
+			showHide.setLayoutParams(lp);
+			lp = (LayoutParams) menu.getLayoutParams();
+			lp.startToEnd = buttons[buttons.length - 1].getId();
+			menu.setLayoutParams(lp);
+		}
+
+		// The focus goes round from one end to the other
+		if ((first != null) && (last != null)) {
+			first.setNextFocusLeftId(seekable ? last.getId() : R.id.show_hide_bars);
+			last.setNextFocusRightId(seekable ? first.getId() : R.id.control_menu_button);
+		}
+		showHide.setNextFocusLeftId(R.id.control_menu_button);
+		menu.setNextFocusRightId(R.id.show_hide_bars);
 	}
 
 	void computeSize() {
@@ -450,7 +546,10 @@ public class ControlPanelView extends ConstraintLayout
 	public void onPreferenceChanged(PreferenceStore store, List<Pref<?>> prefs) {
 		MainActivityDelegate a = getActivity();
 
-		if (MainActivityPrefs.hasControlPanelSizePref(a, prefs)) {
+		if (prefs.contains(MainActivityPrefs.PLAYER_BUTTONS) ||
+				prefs.contains(MainActivityPrefs.PLAYER_HIDDEN)) {
+			arrangeButtons(findViewById(R.id.seek_bar).isEnabled());
+		} else if (MainActivityPrefs.hasControlPanelSizePref(a, prefs)) {
 			setSize(a.getPrefs().getControlPanelSizePref(a));
 		} else if ((mask == MASK_VISIBLE) && MainActivityPrefs.hasHideBarsPref(a, prefs)) {
 			if (a.getPrefs().getHideBarsPref(a)) a.setBarsHidden(getVisibility() == VISIBLE);

@@ -24,6 +24,8 @@ import androidx.annotation.Nullable;
 
 import java.util.Objects;
 
+import me.aap.fermata.R;
+import me.aap.fermata.ui.view.ControlPanelView;
 import me.aap.fermata.FermataApplication;
 import me.aap.fermata.media.engine.MediaEngine;
 import me.aap.fermata.media.lib.MediaLib;
@@ -482,8 +484,14 @@ public class FermataServiceUiBinder extends BasicEventBroadcaster<FermataService
 					progressTotal.setVisibility(VISIBLE);
 					progressTotal.setText(timeToString(dur));
 				}
-				if (rwButton != null) rwButton.setVisibility(VISIBLE);
-				if (ffButton != null) ffButton.setVisibility(VISIBLE);
+				if (rwButton != null) {
+					rwButton.setVisibility((controlPanel instanceof ControlPanelView p) ?
+							p.getButtonVisibility(R.id.control_rw) : VISIBLE);
+				}
+				if (ffButton != null) {
+					ffButton.setVisibility((controlPanel instanceof ControlPanelView p) ?
+							p.getButtonVisibility(R.id.control_ff) : VISIBLE);
+				}
 			} else {
 				if (progressBar != null) {
 					progressBar.setEnabled(false);

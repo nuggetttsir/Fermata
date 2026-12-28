@@ -33,27 +33,16 @@ public class ControlPanelSeekView extends AppCompatSeekBar {
 		if (isEnabled() == enabled) return;
 
 		ControlPanelView p = getPanel();
-		View showHide = p.findViewById(R.id.show_hide_bars);
-		View menu = p.findViewById(R.id.control_menu_button);
-		View prev = p.findViewById(R.id.control_prev);
-		View next = p.findViewById(R.id.control_next);
-
 		if (enabled) {
 			if (constraints == null) constraints = load(R.layout.control_panel_view);
 			constraints.applyTo(p);
-			prev.setNextFocusLeftId(R.id.control_next);
-			showHide.setNextFocusLeftId(R.id.control_menu_button);
-			next.setNextFocusRightId(R.id.control_prev);
-			menu.setNextFocusRightId(R.id.show_hide_bars);
 		} else {
 			if (constraintsNoSeek == null) constraintsNoSeek = load(R.layout.control_panel_view2);
 			constraintsNoSeek.applyTo(p);
-			prev.setNextFocusLeftId(R.id.show_hide_bars);
-			showHide.setNextFocusLeftId(R.id.control_menu_button);
-			next.setNextFocusRightId(R.id.control_menu_button);
-			menu.setNextFocusRightId(R.id.show_hide_bars);
 		}
 
+		// The layouts have the standard buttons: put the user's ones back
+		p.arrangeButtons(enabled);
 		super.setEnabled(enabled);
 		p.computeSize();
 	}

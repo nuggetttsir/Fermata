@@ -46,6 +46,10 @@ public interface MainActivityPrefs
 	Pref<DoubleSupplier> TOOL_BAR_SIZE = Pref.f("TOOL_BAR_SIZE", 1f);
 	Pref<DoubleSupplier> CONTROL_PANEL_SIZE = Pref.f("CONTROL_PANEL_SIZE", 1f);
 	Pref<DoubleSupplier> TEXT_ICON_SIZE = Pref.f("TEXT_ICON_SIZE", 1f);
+	/** Tabs and player buttons that are hidden, and the order of the latter. */
+	Pref<Supplier<String[]>> NAV_BAR_HIDDEN = Pref.sa("NAV_BAR_HIDDEN", (String[]) null);
+	Pref<Supplier<String[]>> PLAYER_BUTTONS = Pref.sa("PLAYER_BUTTONS", (String[]) null);
+	Pref<Supplier<String[]>> PLAYER_HIDDEN = Pref.sa("PLAYER_HIDDEN", (String[]) null);
 	Pref<BooleanSupplier> GRID_VIEW = Pref.b("GRID_VIEW", false);
 	Pref<DoubleSupplier> P_SPLIT_PERCENT = Pref.f("P_SPLIT_PERCENT", 0.6f);
 	Pref<DoubleSupplier> L_SPLIT_PERCENT = Pref.f("L_SPLIT_PERCENT", 0.4f);
